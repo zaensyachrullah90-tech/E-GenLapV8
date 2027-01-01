@@ -8,8 +8,15 @@ import { SUPER_ADMIN_EMAIL } from './utils/tokenEngine';
 
 const MODULE_LOADERS = import.meta.glob('./modules/**/*.{jsx,tsx,js,ts}');
 
-function safeLazy(relPath, fallbackTitle = 'Modul') {
-  const normalizedRel = relPath.replace(/^\.\//, './').toLowerCase();
+function normalizeKey(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\.(jsx|tsx|js|ts)$/, '')
+    .replace(/\/index$/, '')
+    .replace(/[-_\s]+/g, '');
+}
+
+function resolveModuleLoader(relPath) {
   const candidates = [
     `${relPath}.jsx`,
     `${relPath}.tsx`,
@@ -20,17 +27,39 @@ function safeLazy(relPath, fallbackTitle = 'Modul') {
     `${relPath}/index.js`,
     `${relPath}/index.ts`
   ];
-  let loader = candidates.map((p) => MODULE_LOADERS[p]).find(Boolean);
 
-  if (!loader) {
-    const candidateLower = candidates.map((p) => p.toLowerCase());
-    const matchedEntry = Object.entries(MODULE_LOADERS).find(
-      ([key]) =>
-        candidateLower.includes(key.toLowerCase()) ||
-        key.toLowerCase().startsWith(normalizedRel + '.')
-    );
-    loader = matchedEntry?.[1];
+  // 1. Exact match
+  for (const p of candidates) {
+    if (MODULE_LOADERS[p]) return MODULE_LOADERS[p];
   }
+
+  // 2. Case-insensitive match
+  const entries = Object.entries(MODULE_LOADERS);
+  const candidateLowerSet = new Set(candidates.map((p) => p.toLowerCase()));
+  for (const [key, loader] of entries) {
+    if (candidateLowerSet.has(key.toLowerCase())) return loader;
+  }
+
+  // 3. Normalized match (mengabaikan -, _, spasi)
+  const targetNorm = normalizeKey(relPath);
+  for (const [key, loader] of entries) {
+    if (normalizeKey(key) === targetNorm) return loader;
+  }
+
+  // 4. Match berdasarkan nama file terakhir (misalnya folder berbeda)
+  const targetBasename = normalizeKey(relPath.split('/').pop());
+  if (targetBasename) {
+    const basenameMatches = entries.filter(
+      ([key]) => normalizeKey(key.split('/').pop()) === targetBasename
+    );
+    if (basenameMatches.length === 1) return basenameMatches[0][1];
+  }
+
+  return null;
+}
+
+function safeLazy(relPath, fallbackTitle = 'Modul') {
+  const loader = resolveModuleLoader(relPath);
 
   if (!loader) {
     return React.lazy(async () => ({
