@@ -217,6 +217,140 @@ function buildGroundedAIPayload(payload = {}) {
   };
 }
 
+function parseAiResponseToObject(rawText, fallbackPayload = {}) {
+  const subLaporan =
+    fallbackPayload.kegiatanRHK?.subLaporanHarian || fallbackPayload.kegiatan || 'Pelaksanaan Tugas';
+  const lokasi = fallbackPayload.lokasi || 'Wilayah Tugas';
+  const hasilUmum = fallbackPayload.dynamicData?.hasilKegiatan || '';
+
+  const fallbackObj = {
+    Gambaran_umum: `Kegiatan ${subLaporan} dilaksanakan di ${lokasi} sebagai bagian dari tugas kedinasan.`,
+    Maksud_Kegiatan: `Memberikan informasi resmi terkait pelaksanaan ${subLaporan} di ${lokasi}.`,
+    Tujuan_Kegiatan: `Mendokumentasikan proses dan hasil ${subLaporan} secara tertib dan akuntabel.`,
+    Ruang_Lingkup: `Pelaksanaan ${subLaporan} di ${lokasi} beserta dokumen pendukung terkait.`,
+    Dasar_Hukum: [
+      'Surat Tugas / Penugasan Kedinasan terkait',
+      'UU No. 11 Tahun 2009 tentang Kesejahteraan Sosial',
+      'UU No. 13 Tahun 2011 tentang Penanganan Fakir Miskin',
+      'Peraturan Menteri Sosial RI yang relevan dengan Program Keluarga Harapan'
+    ],
+    pelaksanaan: hasilUmum || `Pelaksanaan ${subLaporan} berjalan sesuai rencana di ${lokasi}.`,
+    Hasil_Kegiatan: hasilUmum
+      ? [hasilUmum]
+      : [`Pelaksanaan ${subLaporan} di ${lokasi} telah tercatat pada laporan.`],
+    Kesmpulan: `Kegiatan ${subLaporan} di ${lokasi} telah dilaksanakan sesuai ketentuan.`,
+    Saran: 'Melanjutkan pemantauan dan pengarsipan dokumen secara berkala.',
+    Penutup: 'Demikian laporan ini disampaikan untuk dipergunakan sebagaimana mestinya.'
+  };
+
+  if (!rawText) return fallbackObj;
+  if (typeof rawText === 'object') {
+    return { ...fallbackObj, ...rawText };
+  }
+
+  const cleaned = String(rawText)
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object') {
+      return { ...fallbackObj, ...parsed };
+    }
+  } catch {
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (parsed && typeof parsed === 'object') {
+          return { ...fallbackObj, ...parsed };
+        }
+      } catch {
+        // Fallback ke narasi teks biasa
+      }
+    }
+  }
+
+  return {
+    ...fallbackObj,
+    pelaksanaan: cleaned,
+    Hasil_Kegiatan: [cleaned]
+  };
+}
+
+async function resolveAIDataForReport(groundedPayload) {
+  const subLaporan =
+    groundedPayload.kegiatanRHK?.subLaporanHarian || groundedPayload.kegiatan || 'Pelaksanaan Tugas';
+  const lokasi = groundedPayload.lokasi || 'Wilayah Tugas';
+  const frontendInstructions = groundedPayload.dynamicData?.catatanUmum || '';
+
+  const prompt = `Anda adalah Tenaga Ahli Editor Birokrasi Kementerian Sosial RI.
+TOTAL PANJANG TEKS HARUS BERKISAR ANTARA 550 SAMPAI 650 KATA.
+
+${frontendInstructions}
+
+ATURAN STRUKTUR DASAR HUKUM:
+1. Poin 1: Dasar Surat Tugas (Ambil dari input jika ada).
+2. Poin 2: UU No. 11 Tahun 2009 tentang Kesejahteraan Sosial.
+3. Poin 3: UU No. 13 Tahun 2011 tentang Penanganan Fakir Miskin.
+4. Poin 4: Peraturan Menteri Sosial (Permensos) yang sangat relevan dengan Laporan Harian "${subLaporan}".
+
+ATURAN STRUKTUR JSON:
+Seluruh isi JSON WAJIB membahas Laporan Harian: "${subLaporan}" di Lokasi: "${lokasi}". Jangan melenceng.
+Kembalikan JSON murni tanpa markdown:
+{
+  "Gambaran_umum": "...",
+  "Maksud_Kegiatan": "...",
+  "Tujuan_Kegiatan": "...",
+  "Ruang_Lingkup": "...",
+  "Dasar_Hukum": ["Poin 1", "Poin 2", "Poin 3", "Poin 4"],
+  "pelaksanaan": "...",
+  "Hasil_Kegiatan": ["Poin 1...", "Poin 2..."],
+  "Kesmpulan": "...",
+  "Saran": "...",
+  "Penutup": "..."
+}
+
+Data Input Laporan dari Sistem: ${JSON.stringify(groundedPayload._grounding || groundedPayload)}`;
+
+  let serverError = null;
+
+  try {
+    const res = await fetch('/api/ai-generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        systemInstruction:
+          'Anda adalah editor birokrasi Kementerian Sosial RI. Kembalikan JSON valid tanpa markdown.',
+        model: 'gemini-2.5-flash'
+      })
+    });
+
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.ok && data?.text) {
+      return parseAiResponseToObject(data.text, groundedPayload);
+    }
+    serverError = new Error(data?.error || `Endpoint /api/ai-generate gagal (${res.status})`);
+  } catch (err) {
+    serverError = err;
+  }
+
+  // Fallback ke aiService jika endpoint serverless belum aktif/terjangkau
+  try {
+    const fallbackRes = await callGeminiAI(groundedPayload);
+    return parseAiResponseToObject(fallbackRes, groundedPayload);
+  } catch (clientErr) {
+    throw new Error(
+      serverError?.message ||
+        clientErr?.message ||
+        'Gagal memperoleh respons AI dari server maupun klien.'
+    );
+  }
+}
+
 async function resolveLogoToDataUrl(payload = {}) {
   const candidates = [
     payload?.logoKemensosBase64,
@@ -423,7 +557,7 @@ export const executeFullGeneratePDF = async (
     onProgress?.({ progress: 42, stepLabel: 'Menyusun narasi & analisis AI Kemensos...' });
 
     const groundedPayload = buildGroundedAIPayload(payload);
-    const aiData = await callGeminiAI(groundedPayload);
+    const aiData = await resolveAIDataForReport(groundedPayload);
 
     await generateAndDownloadPDF(groundedPayload, aiData, null, onProgress);
 
@@ -676,7 +810,7 @@ export function generateHtmlReport(payload = {}, aiData = {}) {
           <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11pt; font-weight: bold; margin: 0 0 2px 0; color: #000000; text-transform: uppercase;">KEMENTERIAN SOSIAL REPUBLIK INDONESIA</div>
           <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11.2pt; font-weight: bold; margin: 0 0 2px 0; color: #000000; text-transform: uppercase;">DIREKTORAT JENDERAL PERLINDUNGAN DAN JAMINAN SOSIAL</div>
           <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11.2pt; font-weight: bold; margin: 0 0 2px 0; color: #000000; text-transform: uppercase;">DIREKTORAT PERLINDUNGAN SOSIAL NON KEBENCANAAN</div>
-          <div style="font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; margin: 3px 0 0 0; color: #000000;">Jl. Salemba Raya No. 28 Jakarta Pusat Tlp (021)22804288 http://kemensos.go.id/</div>
+          <div style="font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; margin: 3px 0 0 0; color: #000000;">Jl. Salemba Raya No. 28 Jakarta Pusat Tlp (021)22804288 [http://kemensos.go.id/](http://kemensos.go.id/)</div>
         </td>
       </tr>
     </table>
