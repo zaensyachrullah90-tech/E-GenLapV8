@@ -1,22 +1,32 @@
-﻿import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+﻿import React, { useState, useEffect, useCallback, useRef, useMemo, Suspense } from 'react';
 import { auth, db } from './config/firebase';
 import { signOut, onAuthStateChanged } from 'firebase/auth';
 import { ref, set, update, onValue } from 'firebase/database';
 
 import LoadingSpinner from './components/LoadingSpinner';
-import AuthLandingView from './modules/auth/authView';
-import DashboardView from './modules/dashboard/dashboardView';
-import EgenlapView from './modules/egenlap/egenlapView';
-import SettingsView from './modules/settings/settingsView';
-import BuyTokenView from './modules/token/tokenView';
-import AdminView from './modules/admin/adminView';
-import AbsenOcrView from './modules/absen-ocr/absenOcrView';
-import AbsenExcelView from './modules/absen-excel/absenExcelView';
-import DriveUploaderView from './modules/drive/driveUploaderView';
-import SkpDriveUploaderView from './modules/drive/SkpDriveUploaderView';
-import FasdikView from './modules/fasdik/FasdikView';
-import AbsenP2K2View from './modules/absen-p2k2/AbsenP2K2View';
 import { SUPER_ADMIN_EMAIL } from './utils/tokenEngine';
+
+// Helper agar build tidak gagal bila salah satu file modul belum ter-upload/beda nama
+function safeLazy(loader, fallbackTitle = 'Modul') {
+  return React.lazy(() =>
+    loader().catch(() => ({
+      default: () => <ModulePlaceholder title={fallbackTitle} icon="fa-triangle-exclamation" />
+    }))
+  );
+}
+
+const AuthLandingView = safeLazy(() => import('./modules/auth/authView'), 'Login');
+const DashboardView = safeLazy(() => import('./modules/dashboard/dashboardView'), 'Beranda');
+const EgenlapView = safeLazy(() => import('./modules/egenlap/egenlapView'), 'E-GenLap AI & SKP');
+const SettingsView = safeLazy(() => import('./modules/settings/settingsView'), 'Pengaturan');
+const BuyTokenView = safeLazy(() => import('./modules/token/tokenView'), 'Beli Token');
+const AdminView = safeLazy(() => import('./modules/admin/adminView'), 'Super Admin');
+const AbsenOcrView = safeLazy(() => import('./modules/absen-ocr/absenOcrView'), 'OCR Absen (Foto)');
+const AbsenExcelView = safeLazy(() => import('./modules/absen-excel/absenExcelView'), 'Excel Converter');
+const DriveUploaderView = safeLazy(() => import('./modules/drive/driveUploaderView'), 'Arsip G-Drive');
+const SkpDriveUploaderView = safeLazy(() => import('./modules/drive/SkpDriveUploaderView'), 'SKP Drive');
+const FasdikView = safeLazy(() => import('./modules/fasdik/FasdikView'), 'Form Fasdik Excel');
+const AbsenP2K2View = safeLazy(() => import('./modules/absen-p2k2/AbsenP2K2View'), 'Absen P2K2 (AI)');
 
 const DEFAULT_MENU_CATALOG = [
   { key: 'egenlap', label: 'E-GenLap AI & SKP', unitLabel: '1 Laporan', mode: 'flat', cost: 1, unitSize: 1 },
@@ -59,21 +69,24 @@ export function useRealtimeMenuPricing() {
   const [lastSyncedAt, setLastSyncedAt] = useState(0);
 
   useEffect(() => {
-    const unsubPay = onValue(ref(db, 'settings/payment'), (snap) => {
-      setPaymentSettings(snap.exists() ? snap.val() || {} : {});
-      setLastSyncedAt(Date.now());
-    });
+    const safeSubscribe = (path, setter) => {
+      try {
+        return onValue(
+          ref(db, path),
+          (snap) => {
+            setter(snap.exists() ? snap.val() || {} : {});
+            setLastSyncedAt(Date.now());
+          },
+          () => {}
+        );
+      } catch {
+        return () => {};
+      }
+    };
 
-    const unsubRegistry = onValue(ref(db, 'settings/menuRegistry'), (snap) => {
-      setMenuRegistry(snap.exists() ? snap.val() || {} : {});
-      setLastSyncedAt(Date.now());
-    });
-
-    const unsubRules = onValue(ref(db, 'settings/menuTokenRules'), (snap) => {
-      const val = snap.exists() ? snap.val() || {} : {};
-      setRemoteRules(val);
-      setLastSyncedAt(Date.now());
-    });
+    const unsubPay = safeSubscribe('settings/payment', setPaymentSettings);
+    const unsubRegistry = safeSubscribe('settings/menuRegistry', setMenuRegistry);
+    const unsubRules = safeSubscribe('settings/menuTokenRules', setRemoteRules);
 
     const handleLocalSyncEvent = (event) => {
       const detail = event?.detail;
@@ -270,48 +283,52 @@ export default function App() {
         const isSuperAdminEmail = emailLower === SUPER_ADMIN_EMAIL;
         const userRef = ref(db, `users/${user.uid}`);
 
-        unsubscribeDB = onValue(userRef, (snapshot) => {
-          if (snapshot.exists()) {
-            const data = snapshot.val() || {};
-            const normalized = normalizeOwnerProfile(data, user);
+        unsubscribeDB = onValue(
+          userRef,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const data = snapshot.val() || {};
+              const normalized = normalizeOwnerProfile(data, user);
 
-            const needsOwnerPatch =
-              data.ownerUid !== user.uid ||
-              data.ownerEmail !== user.email ||
-              (isSuperAdminEmail && data.role !== 'admin');
+              const needsOwnerPatch =
+                data.ownerUid !== user.uid ||
+                data.ownerEmail !== user.email ||
+                (isSuperAdminEmail && data.role !== 'admin');
 
-            if (needsOwnerPatch) {
-              update(userRef, {
-                uid: user.uid,
-                email: user.email,
-                ownerUid: user.uid,
-                ownerEmail: user.email,
-                ownerName: normalized.nama,
-                ...(isSuperAdminEmail ? { role: 'admin' } : {})
-              }).catch(() => {});
+              if (needsOwnerPatch) {
+                update(userRef, {
+                  uid: user.uid,
+                  email: user.email,
+                  ownerUid: user.uid,
+                  ownerEmail: user.email,
+                  ownerName: normalized.nama,
+                  ...(isSuperAdminEmail ? { role: 'admin' } : {})
+                }).catch(() => {});
+              }
+
+              setUserProfile(normalized);
+            } else {
+              const newProfile = normalizeOwnerProfile(
+                {
+                  uid: user.uid,
+                  email: user.email,
+                  nama: user.displayName || user.email.split('@')[0],
+                  nip: '-',
+                  jabatanASN: 'PENATA LAYANAN OPERASIONAL',
+                  jabatanPKH: 'KATIM KABKOT',
+                  kabupaten: 'Tapin',
+                  tokens: isSuperAdminEmail ? 999999 : 3,
+                  role: isSuperAdminEmail ? 'admin' : 'user',
+                  createdAt: new Date().toISOString()
+                },
+                user
+              );
+              set(ref(db, `users/${user.uid}`), newProfile).catch(() => {});
+              setUserProfile(newProfile);
             }
-
-            setUserProfile(normalized);
-          } else {
-            const newProfile = normalizeOwnerProfile(
-              {
-                uid: user.uid,
-                email: user.email,
-                nama: user.displayName || user.email.split('@')[0],
-                nip: '-',
-                jabatanASN: 'PENATA LAYANAN OPERASIONAL',
-                jabatanPKH: 'KATIM KABKOT',
-                kabupaten: 'Tapin',
-                tokens: isSuperAdminEmail ? 999999 : 3,
-                role: isSuperAdminEmail ? 'admin' : 'user',
-                createdAt: new Date().toISOString()
-              },
-              user
-            );
-            set(ref(db, `users/${user.uid}`), newProfile).catch(() => {});
-            setUserProfile(newProfile);
-          }
-        });
+          },
+          () => {}
+        );
       } else {
         const saved = localStorage.getItem('egenlap_user_profile');
         if (saved) {
@@ -334,7 +351,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => {
+    const updateClock = () => {
       const now = new Date();
       const optionsTime = {
         timeZone: 'Asia/Makassar',
@@ -346,7 +363,9 @@ export default function App() {
       setClockWITA(
         new Intl.DateTimeFormat('id-ID', optionsTime).format(now).replace(/\./g, ':') + ' WITA'
       );
-    }, 1000);
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -364,13 +383,21 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const fallbackSpinner = (
+    <div className="min-h-screen w-full bg-slate-950 flex items-center justify-center text-sky-300 text-sm font-bold">
+      Memuat modul...
+    </div>
+  );
+
   if (!userProfile) {
     return (
-      <AuthLandingView
-        onLoginSuccess={(profile) =>
-          setUserProfile(normalizeOwnerProfile(profile, auth.currentUser))
-        }
-      />
+      <Suspense fallback={fallbackSpinner}>
+        <AuthLandingView
+          onLoginSuccess={(profile) =>
+            setUserProfile(normalizeOwnerProfile(profile, auth.currentUser))
+          }
+        />
+      </Suspense>
     );
   }
 
@@ -456,45 +483,49 @@ export default function App() {
       showToast
     };
 
-    switch (activeTab) {
-      case 'dashboard':
-        return <DashboardView {...commonProps} />;
-      case 'egenlap':
-        return <EgenlapView {...commonProps} />;
-      case 'absen-ocr':
-        return <AbsenOcrView {...commonProps} />;
-      case 'absen-excel':
-        return <AbsenExcelView {...commonProps} />;
-      case 'fasdik':
-        return <FasdikView {...commonProps} />;
-      case 'absen-p2k2':
-        return <AbsenP2K2View {...commonProps} />;
-      case 'drive-uploader':
-        return <DriveUploaderView {...commonProps} />;
-      case 'skp-drive':
-        return <SkpDriveUploaderView {...commonProps} />;
-      case 'token':
-        return <BuyTokenView {...commonProps} />;
-      case 'settings':
-        return (
-          <SettingsView
-            {...commonProps}
-            setUserProfile={(next) =>
-              setUserProfile((prev) => normalizeOwnerProfile(next || prev, auth.currentUser))
-            }
-          />
-        );
-      case 'admin':
-        return isSuperAdmin ? (
-          <AdminView {...commonProps} />
-        ) : (
-          <ModulePlaceholder title="Akses Ditolak" icon="fa-lock" />
-        );
-      default: {
-        const found = menuList.find((m) => m.id === activeTab);
-        return <ModulePlaceholder title={found?.label || 'Modul'} icon={found?.icon || 'fa-cube'} />;
+    const view = (() => {
+      switch (activeTab) {
+        case 'dashboard':
+          return <DashboardView {...commonProps} />;
+        case 'egenlap':
+          return <EgenlapView {...commonProps} />;
+        case 'absen-ocr':
+          return <AbsenOcrView {...commonProps} />;
+        case 'absen-excel':
+          return <AbsenExcelView {...commonProps} />;
+        case 'fasdik':
+          return <FasdikView {...commonProps} />;
+        case 'absen-p2k2':
+          return <AbsenP2K2View {...commonProps} />;
+        case 'drive-uploader':
+          return <DriveUploaderView {...commonProps} />;
+        case 'skp-drive':
+          return <SkpDriveUploaderView {...commonProps} />;
+        case 'token':
+          return <BuyTokenView {...commonProps} />;
+        case 'settings':
+          return (
+            <SettingsView
+              {...commonProps}
+              setUserProfile={(next) =>
+                setUserProfile((prev) => normalizeOwnerProfile(next || prev, auth.currentUser))
+              }
+            />
+          );
+        case 'admin':
+          return isSuperAdmin ? (
+            <AdminView {...commonProps} />
+          ) : (
+            <ModulePlaceholder title="Akses Ditolak" icon="fa-lock" />
+          );
+        default: {
+          const found = menuList.find((m) => m.id === activeTab);
+          return <ModulePlaceholder title={found?.label || 'Modul'} icon={found?.icon || 'fa-cube'} />;
+        }
       }
-    }
+    })();
+
+    return <Suspense fallback={fallbackSpinner}>{view}</Suspense>;
   };
 
   const activeMenuObj = menuList.find((m) => m.id === activeTab);
@@ -587,7 +618,7 @@ export default function App() {
   const mobileBottomMenus = menuList.slice(0, 5);
 
   return (
-    <div className="flex flex-col md:flex-row h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 font-sans relative">
+    <div className="flex flex-col md:flex-row min-h-dvh w-full overflow-x-hidden bg-slate-950 text-slate-100 font-sans relative">
       {toast && (
         <div
           key={toast.id}
@@ -668,12 +699,10 @@ export default function App() {
         />
       )}
 
-      {/* Desktop Sidebar */}
       <aside className="hidden md:flex flex-col w-72 glossy-blue-card border-r border-sky-500/20 p-5 shrink-0 justify-between overflow-y-auto custom-scrollbar">
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile Drawer Sidebar */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-[9995] md:hidden flex">
           <div
@@ -686,7 +715,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-grow flex flex-col h-full overflow-hidden">
+      <div className="flex-grow flex flex-col min-h-dvh overflow-hidden">
         <header className="h-16 glossy-blue-card border-b border-sky-500/20 px-4 md:px-6 flex items-center justify-between shrink-0 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -722,7 +751,6 @@ export default function App() {
           {renderActiveRoute()}
         </main>
 
-        {/* Mobile Bottom Navigation */}
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-slate-950/95 backdrop-blur-xl border-t border-sky-500/25 px-2 flex items-center justify-around">
           {mobileBottomMenus.map((m) => {
             const iconClass = String(m.icon || '').startsWith('fa-brands ')
@@ -769,7 +797,7 @@ function ModulePlaceholder({ title, icon }) {
       </div>
       <h3 className="text-xl font-bold text-white mb-2">{title}</h3>
       <p className="text-xs text-slate-400 max-w-md mx-auto">
-        Modul ini aktif dan terhubung ke Realtime Database.
+        Modul ini aktif atau sedang menunggu file komponennya di-upload ke repository.
       </p>
     </div>
   );
