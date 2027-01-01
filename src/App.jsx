@@ -9,6 +9,7 @@ import { SUPER_ADMIN_EMAIL } from './utils/tokenEngine';
 const MODULE_LOADERS = import.meta.glob('./modules/**/*.{jsx,tsx,js,ts}');
 
 function safeLazy(relPath, fallbackTitle = 'Modul') {
+  const normalizedRel = relPath.replace(/^\.\//, './').toLowerCase();
   const candidates = [
     `${relPath}.jsx`,
     `${relPath}.tsx`,
@@ -19,7 +20,17 @@ function safeLazy(relPath, fallbackTitle = 'Modul') {
     `${relPath}/index.js`,
     `${relPath}/index.ts`
   ];
-  const loader = candidates.map((p) => MODULE_LOADERS[p]).find(Boolean);
+  let loader = candidates.map((p) => MODULE_LOADERS[p]).find(Boolean);
+
+  if (!loader) {
+    const candidateLower = candidates.map((p) => p.toLowerCase());
+    const matchedEntry = Object.entries(MODULE_LOADERS).find(
+      ([key]) =>
+        candidateLower.includes(key.toLowerCase()) ||
+        key.toLowerCase().startsWith(normalizedRel + '.')
+    );
+    loader = matchedEntry?.[1];
+  }
 
   if (!loader) {
     return React.lazy(async () => ({
@@ -41,7 +52,7 @@ function safeLazy(relPath, fallbackTitle = 'Modul') {
 
 const AuthLandingView = safeLazy('./modules/auth/authView', 'Login');
 const DashboardView = safeLazy('./modules/dashboard/dashboardView', 'Beranda');
-const EgenlapView = safeLazy('./modules/egenlap/egenlapView', 'E-GenLap AI & SKP');
+const EgenlapView = safeLazy('./modules/egenlap/EgenlapView', 'E-GenLap AI & SKP');
 const SettingsView = safeLazy('./modules/settings/settingsView', 'Pengaturan');
 const BuyTokenView = safeLazy('./modules/token/tokenView', 'Beli Token');
 const AdminView = safeLazy('./modules/admin/adminView', 'Super Admin');
