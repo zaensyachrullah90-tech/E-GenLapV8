@@ -1,0 +1,25 @@
+# Dependencies & build
+node_modules/
+dist/
+build/
+.vite/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Credentials, keys & logs
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+firebase-debug*.log
+*.log
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
