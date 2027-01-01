@@ -6,8 +6,32 @@ import { ref, set, update, onValue } from 'firebase/database';
 import LoadingSpinner from './components/LoadingSpinner';
 import { SUPER_ADMIN_EMAIL } from './utils/tokenEngine';
 
-// Helper agar build tidak gagal bila salah satu file modul belum ter-upload/beda nama
-function safeLazy(loader, fallbackTitle = 'Modul') {
+const MODULE_LOADERS = import.meta.glob('./modules/**/*.{jsx,tsx,js,ts}');
+
+function safeLazy(relPath, fallbackTitle = 'Modul') {
+  const candidates = [
+    `${relPath}.jsx`,
+    `${relPath}.tsx`,
+    `${relPath}.js`,
+    `${relPath}.ts`,
+    `${relPath}/index.jsx`,
+    `${relPath}/index.tsx`,
+    `${relPath}/index.js`,
+    `${relPath}/index.ts`
+  ];
+  const loader = candidates.map((p) => MODULE_LOADERS[p]).find(Boolean);
+
+  if (!loader) {
+    return React.lazy(async () => ({
+      default: () => (
+        <ModulePlaceholder
+          title={`${fallbackTitle} (Belum Ada File)`}
+          icon="fa-triangle-exclamation"
+        />
+      )
+    }));
+  }
+
   return React.lazy(() =>
     loader().catch(() => ({
       default: () => <ModulePlaceholder title={fallbackTitle} icon="fa-triangle-exclamation" />
@@ -15,18 +39,18 @@ function safeLazy(loader, fallbackTitle = 'Modul') {
   );
 }
 
-const AuthLandingView = safeLazy(() => import('./modules/auth/authView'), 'Login');
-const DashboardView = safeLazy(() => import('./modules/dashboard/dashboardView'), 'Beranda');
-const EgenlapView = safeLazy(() => import('./modules/egenlap/egenlapView'), 'E-GenLap AI & SKP');
-const SettingsView = safeLazy(() => import('./modules/settings/settingsView'), 'Pengaturan');
-const BuyTokenView = safeLazy(() => import('./modules/token/tokenView'), 'Beli Token');
-const AdminView = safeLazy(() => import('./modules/admin/adminView'), 'Super Admin');
-const AbsenOcrView = safeLazy(() => import('./modules/absen-ocr/absenOcrView'), 'OCR Absen (Foto)');
-const AbsenExcelView = safeLazy(() => import('./modules/absen-excel/absenExcelView'), 'Excel Converter');
-const DriveUploaderView = safeLazy(() => import('./modules/drive/driveUploaderView'), 'Arsip G-Drive');
-const SkpDriveUploaderView = safeLazy(() => import('./modules/drive/SkpDriveUploaderView'), 'SKP Drive');
-const FasdikView = safeLazy(() => import('./modules/fasdik/FasdikView'), 'Form Fasdik Excel');
-const AbsenP2K2View = safeLazy(() => import('./modules/absen-p2k2/AbsenP2K2View'), 'Absen P2K2 (AI)');
+const AuthLandingView = safeLazy('./modules/auth/authView', 'Login');
+const DashboardView = safeLazy('./modules/dashboard/dashboardView', 'Beranda');
+const EgenlapView = safeLazy('./modules/egenlap/egenlapView', 'E-GenLap AI & SKP');
+const SettingsView = safeLazy('./modules/settings/settingsView', 'Pengaturan');
+const BuyTokenView = safeLazy('./modules/token/tokenView', 'Beli Token');
+const AdminView = safeLazy('./modules/admin/adminView', 'Super Admin');
+const AbsenOcrView = safeLazy('./modules/absen-ocr/absenOcrView', 'OCR Absen (Foto)');
+const AbsenExcelView = safeLazy('./modules/absen-excel/absenExcelView', 'Excel Converter');
+const DriveUploaderView = safeLazy('./modules/drive/driveUploaderView', 'Arsip G-Drive');
+const SkpDriveUploaderView = safeLazy('./modules/drive/SkpDriveUploaderView', 'SKP Drive');
+const FasdikView = safeLazy('./modules/fasdik/FasdikView', 'Form Fasdik Excel');
+const AbsenP2K2View = safeLazy('./modules/absen-p2k2/AbsenP2K2View', 'Absen P2K2 (AI)');
 
 const DEFAULT_MENU_CATALOG = [
   { key: 'egenlap', label: 'E-GenLap AI & SKP', unitLabel: '1 Laporan', mode: 'flat', cost: 1, unitSize: 1 },
