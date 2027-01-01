@@ -5,6 +5,8 @@ import * as XLSX from 'xlsx';
 import { exportJsonToExcel } from '../../utils/excelEngine';
 import { LIST_JABATAN_PKH } from '../../constants/masterData';
 
+const RHK_CACHE_KEY = 'egenlap_master_rhk_cache_v1';
+
 const DEFAULT_MENU_CATALOG = [
   { key: 'egenlap', label: 'E-GenLap AI & SKP', unitLabel: '1 Laporan', mode: 'flat', cost: 1, unitSize: 1 },
   { key: 'absen-ocr', label: 'OCR Absen (Foto)', unitLabel: 'Foto', mode: 'per_unit', cost: 1, unitSize: 5 },
@@ -39,12 +41,41 @@ function legacyCostFromPayment(key, payment = {}) {
   }
 }
 
+function normalizeRhkRows(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((val, idx) => (val ? { id: String(idx), ...(typeof val === 'object' ? val : { rhk: val }) } : null))
+      .filter(Boolean);
+  }
+  return Object.keys(raw).map((key) => ({
+    id: key,
+    ...(typeof raw[key] === 'object' && raw[key] !== null ? raw[key] : { rhk: raw[key] })
+  }));
+}
+
+function readRhkCache() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RHK_CACHE_KEY) || 'null');
+    return Array.isArray(parsed?.rows) ? parsed.rows : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRhkCache(rows) {
+  try {
+    localStorage.setItem(RHK_CACHE_KEY, JSON.stringify({ updatedAt: Date.now(), rows }));
+  } catch {}
+}
+
 export default function AdminView({ setIsLoading, showToast }) {
   const [activeAdminTab, setActiveAdminTab] = useState('rhk-skp');
   const [filterPeriode, setFilterPeriode] = useState('Semua');
   const [transaksiList, setTransaksiList] = useState([]);
   const [userList, setUserList] = useState([]);
   const [riwayatGlobal, setRiwayatGlobal] = useState([]);
+  const [rhkDbError, setRhkDbError] = useState('');
 
   // Toast tengah beranimasi (loading -> success/warning/error) + modal antrean pembayaran
   const [centerToast, setCenterToast] = useState(null);
@@ -107,7 +138,7 @@ export default function AdminView({ setIsLoading, showToast }) {
   const [selectedJabatanFilter, setSelectedJabatanFilter] = useState('SEMUA JABATAN');
   const [searchQueryRHK, setSearchQueryRHK] = useState('');
 
-  const [rhkList, setRhkList] = useState([]);
+  const [rhkList, setRhkList] = useState(() => readRhkCache());
   const [editingRhkId, setEditingRhkId] = useState(null);
   const [newRhkForm, setNewRhkForm] = useState({
     jabatan: 'KATIM PROV',
@@ -130,8 +161,10 @@ export default function AdminView({ setIsLoading, showToast }) {
   });
 
   const notify = (type, title, message, options = {}) => {
-    const status = options.status || (type === 'loading' ? 'loading' : type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success');
-    const duration = status === 'loading' ? 0 : (options.duration || 3200);
+    const status =
+      options.status ||
+      (type === 'loading' ? 'loading' : type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success');
+    const duration = status === 'loading' ? 0 : options.duration || 3200;
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setCenterToast({
       id: Date.now(),
@@ -151,14 +184,23 @@ export default function AdminView({ setIsLoading, showToast }) {
   };
 
   useEffect(() => {
-    const unsubUsers = onValue(ref(db, 'users'), (snap) => {
+    const safeOnValue = (path, onSuccess, onError) => {
+      try {
+        return onValue(ref(db, path), onSuccess, onError || (() => {}));
+      } catch (err) {
+        onError?.(err);
+        return () => {};
+      }
+    };
+
+    const unsubUsers = safeOnValue('users', (snap) => {
       if (snap.exists()) {
         const data = snap.val();
         setUserList(Object.keys(data).map((key) => ({ uid: key, ...data[key] })));
       }
     });
 
-    const unsubTx = onValue(ref(db, 'transaksi'), (snap) => {
+    const unsubTx = safeOnValue('transaksi', (snap) => {
       if (!snap.exists()) {
         setTransaksiList([]);
         initialTxLoadRef.current = false;
@@ -167,7 +209,7 @@ export default function AdminView({ setIsLoading, showToast }) {
       const data = snap.val();
       const list = Object.keys(data)
         .map((key) => ({ id: key, ...data[key] }))
-        .sort((a, b) => (Number(b.tanggal || b.timestamp || 0)) - (Number(a.tanggal || a.timestamp || 0)));
+        .sort((a, b) => Number(b.tanggal || b.timestamp || 0) - Number(a.tanggal || a.timestamp || 0));
       setTransaksiList(list);
 
       const pendings = list.filter((t) => {
@@ -201,47 +243,58 @@ export default function AdminView({ setIsLoading, showToast }) {
       initialTxLoadRef.current = false;
     });
 
-    const unsubRHK = onValue(ref(db, 'master_rhk'), (snap) => {
-      setRhkList(
-        snap.exists()
-          ? Object.keys(snap.val()).map((key) => ({ id: key, ...snap.val()[key] }))
-          : []
-      );
-    });
+    const unsubRHK = safeOnValue(
+      'master_rhk',
+      (snap) => {
+        setRhkDbError('');
+        if (snap.exists()) {
+          const rows = normalizeRhkRows(snap.val());
+          setRhkList(rows);
+          writeRhkCache(rows);
+        } else {
+          setRhkList([]);
+          writeRhkCache([]);
+        }
+      },
+      (err) => {
+        const msg = `${err?.code || 'ERROR'}: ${err?.message || 'Gagal membaca master_rhk'}`;
+        console.error('[master_rhk]', msg);
+        setRhkDbError(msg);
+        const cached = readRhkCache();
+        if (cached.length > 0) setRhkList(cached);
+        notify('error', 'Gagal Baca Master RHK', msg);
+      }
+    );
 
-    const unsubSettings = onValue(ref(db, 'settings/payment'), (snap) => {
+    const unsubSettings = safeOnValue('settings/payment', (snap) => {
       if (snap.exists()) setPaymentSettings((prev) => ({ ...prev, ...snap.val() }));
     });
 
-    const unsubRegistry = onValue(ref(db, 'settings/menuRegistry'), (snap) => {
+    const unsubRegistry = safeOnValue('settings/menuRegistry', (snap) => {
       setMenuRegistry(snap.exists() ? snap.val() || {} : {});
     });
 
-    const unsubRules = onValue(ref(db, 'settings/menuTokenRules'), (snap) => {
+    const unsubRules = safeOnValue('settings/menuTokenRules', (snap) => {
       const val = snap.exists() ? snap.val() || {} : {};
       setMenuTokenRules(val);
       window.dispatchEvent(new CustomEvent('egenlap:menu-rules-synced', { detail: val }));
     });
 
-    const unsubSkpRules = onValue(ref(db, 'settings/skpDriveRules'), (snap) => {
+    const unsubSkpRules = safeOnValue('settings/skpDriveRules', (snap) => {
       if (snap.exists()) {
         const val = snap.val();
         setSkpDriveRules((prev) => ({
           ...prev,
           ...val,
           rhkFolders:
-            Array.isArray(val.rhkFolders) && val.rhkFolders.length > 0
-              ? val.rhkFolders
-              : prev.rhkFolders
+            Array.isArray(val.rhkFolders) && val.rhkFolders.length > 0 ? val.rhkFolders : prev.rhkFolders
         }));
       }
     });
 
-    const unsubRiwayat = onValue(ref(db, 'riwayat_admin_global'), (snap) => {
+    const unsubRiwayat = safeOnValue('riwayat_admin_global', (snap) => {
       setRiwayatGlobal(
-        snap.exists()
-          ? Object.keys(snap.val()).map((key) => ({ id: key, ...snap.val()[key] }))
-          : []
+        snap.exists() ? Object.keys(snap.val()).map((key) => ({ id: key, ...snap.val()[key] })) : []
       );
     });
 
@@ -523,7 +576,8 @@ export default function AdminView({ setIsLoading, showToast }) {
       costFasdik: rulesToSave.fasdik?.unitSize ?? paymentSettings.costFasdik,
       costAbsenP2k2: rulesToSave['absen-p2k2']?.unitSize ?? paymentSettings.costAbsenP2k2,
       filesPerTokenSkpDrive: rulesToSave['skp-drive']?.unitSize ?? paymentSettings.filesPerTokenSkpDrive,
-      filesPerTokenDriveUploader: rulesToSave['drive-uploader']?.unitSize ?? paymentSettings.filesPerTokenDriveUploader
+      filesPerTokenDriveUploader:
+        rulesToSave['drive-uploader']?.unitSize ?? paymentSettings.filesPerTokenDriveUploader
     };
 
     try {
@@ -983,6 +1037,11 @@ export default function AdminView({ setIsLoading, showToast }) {
               <p className="text-xs text-slate-400 mt-1">
                 Total RHK Terdaftar: <b className="text-sky-300">{rhkList.length} Entri</b> | Tampil: <b className="text-amber-300">{filteredRhkDatabase.length} Data</b>
               </p>
+              {rhkDbError && (
+                <p className="text-[11px] font-mono text-rose-300 mt-1">
+                  RTDB Error: {rhkDbError}
+                </p>
+              )}
             </div>
             <div className="flex gap-2">
               <button
@@ -1554,7 +1613,11 @@ export default function AdminView({ setIsLoading, showToast }) {
               <h4 className="text-sm font-bold text-sky-300">Pengaturan Kustom Paket Token (Paket 1, 2, & 3)</h4>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {['paket1', 'paket2', 'paket3'].map((pKey, idx) => {
-                  const pData = paymentSettings[pKey] || { nama: `Paket ${idx + 1}`, token: (idx + 1) * 10, harga: (idx + 1) * 15000 };
+                  const pData = paymentSettings[pKey] || {
+                    nama: `Paket ${idx + 1}`,
+                    token: (idx + 1) * 10,
+                    harga: (idx + 1) * 15000
+                  };
                   return (
                     <div key={pKey} className="p-4 rounded-2xl bg-slate-900/90 border border-sky-500/30 space-y-3">
                       <b className="text-xs text-sky-400 block border-b border-slate-800 pb-1">Konfigurasi Paket {idx + 1}</b>
@@ -1563,7 +1626,9 @@ export default function AdminView({ setIsLoading, showToast }) {
                         <input
                           type="text"
                           value={pData.nama}
-                          onChange={(e) => setPaymentSettings({ ...paymentSettings, [pKey]: { ...pData, nama: e.target.value } })}
+                          onChange={(e) =>
+                            setPaymentSettings({ ...paymentSettings, [pKey]: { ...pData, nama: e.target.value } })
+                          }
                           className="w-full p-2 text-xs rounded-lg glossy-input"
                         />
                       </div>
@@ -1572,7 +1637,12 @@ export default function AdminView({ setIsLoading, showToast }) {
                         <input
                           type="number"
                           value={pData.token}
-                          onChange={(e) => setPaymentSettings({ ...paymentSettings, [pKey]: { ...pData, token: Number(e.target.value) } })}
+                          onChange={(e) =>
+                            setPaymentSettings({
+                              ...paymentSettings,
+                              [pKey]: { ...pData, token: Number(e.target.value) }
+                            })
+                          }
                           className="w-full p-2 text-xs rounded-lg glossy-input font-bold text-sky-300"
                         />
                       </div>
@@ -1581,7 +1651,12 @@ export default function AdminView({ setIsLoading, showToast }) {
                         <input
                           type="number"
                           value={pData.harga}
-                          onChange={(e) => setPaymentSettings({ ...paymentSettings, [pKey]: { ...pData, harga: Number(e.target.value) } })}
+                          onChange={(e) =>
+                            setPaymentSettings({
+                              ...paymentSettings,
+                              [pKey]: { ...pData, harga: Number(e.target.value) }
+                            })
+                          }
                           className="w-full p-2 text-xs rounded-lg glossy-input font-bold text-amber-300"
                         />
                       </div>
@@ -1591,7 +1666,10 @@ export default function AdminView({ setIsLoading, showToast }) {
               </div>
             </div>
 
-            <button type="submit" className="w-full btn-3d-blue py-4 rounded-xl font-black text-slate-950 uppercase tracking-wider text-sm shadow-xl mt-4">
+            <button
+              type="submit"
+              className="w-full btn-3d-blue py-4 rounded-xl font-black text-slate-950 uppercase tracking-wider text-sm shadow-xl mt-4"
+            >
               <i className="fa-solid fa-floppy-disk mr-2" /> Simpan Semua Pengaturan QRIS, WA, Tarif & Paket Token
             </button>
           </form>
