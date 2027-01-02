@@ -1,9 +1,14 @@
 ﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '../../config/firebase';
-import { ref, set, push, onValue, update, remove, runTransaction } from 'firebase/database';
+import { ref, set, push, onValue, update, remove } from 'firebase/database';
 import * as XLSX from 'xlsx';
 import { exportJsonToExcel } from '../../utils/excelEngine';
 import { LIST_JABATAN_PKH } from '../../constants/masterData';
+import {
+  addUserTokensAtomic,
+  canonicalizeMenuKey,
+  evaluateAuditRecord
+} from '../../utils/tokenEngine';
 
 const RHK_CACHE_KEY = 'egenlap_master_rhk_cache_v1';
 
@@ -19,11 +24,11 @@ const DEFAULT_MENU_CATALOG = [
 ];
 
 function legacyCostFromPayment(key, payment = {}) {
-  switch (key) {
+  switch (canonicalizeMenuKey(key)) {
     case 'egenlap':
       return { cost: Number(payment.costEgenlap ?? 1), unitSize: 1 };
     case 'absen-ocr':
-      return { cost: Number(payment.costAbsenOcr ?? 1), unitSize: 5 };
+      return { cost: Number(payment.costAbsenOcr ?? 1), unitSize: Number(payment.ocrBatchSize ?? 5) };
     case 'absen-excel':
       return { cost: Number(payment.costAbsenExcel ?? 1), unitSize: 1 };
     case 'generate-skp':
@@ -75,14 +80,21 @@ export default function AdminView({ setIsLoading, showToast }) {
   const [transaksiList, setTransaksiList] = useState([]);
   const [userList, setUserList] = useState([]);
   const [riwayatGlobal, setRiwayatGlobal] = useState([]);
+  const [usageLogs, setUsageLogs] = useState([]);
+  const [tokenLogsAll, setTokenLogsAll] = useState([]);
   const [rhkDbError, setRhkDbError] = useState('');
 
-  // Toast tengah beranimasi (loading -> success/warning/error) + modal antrean pembayaran
+  // Filter Audit Anti-Kecurangan
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditMenuFilter, setAuditMenuFilter] = useState('ALL');
+  const [auditOnlyAnomaly, setAuditOnlyAnomaly] = useState(false);
+
+  // Toast tengah beranimasi + modal antrean pembayaran
   const [centerToast, setCenterToast] = useState(null);
   const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
   const [processingTxId, setProcessingTxId] = useState('');
   const [paymentAlerts, setPaymentAlerts] = useState([]);
-  const [highlightedUid, setHighlightedUid] = useState('');
+  const [highlightedUid] = useState('');
   const seenPendingIdsRef = useRef(new Set());
   const initialTxLoadRef = useRef(true);
   const toastTimerRef = useRef(null);
@@ -163,7 +175,13 @@ export default function AdminView({ setIsLoading, showToast }) {
   const notify = (type, title, message, options = {}) => {
     const status =
       options.status ||
-      (type === 'loading' ? 'loading' : type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success');
+      (type === 'loading'
+        ? 'loading'
+        : type === 'error'
+          ? 'error'
+          : type === 'warning'
+            ? 'warning'
+            : 'success');
     const duration = status === 'loading' ? 0 : options.duration || 3200;
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setCenterToast({
@@ -195,8 +213,10 @@ export default function AdminView({ setIsLoading, showToast }) {
 
     const unsubUsers = safeOnValue('users', (snap) => {
       if (snap.exists()) {
-        const data = snap.val();
+        const data = snap.val() || {};
         setUserList(Object.keys(data).map((key) => ({ uid: key, ...data[key] })));
+      } else {
+        setUserList([]);
       }
     });
 
@@ -206,7 +226,7 @@ export default function AdminView({ setIsLoading, showToast }) {
         initialTxLoadRef.current = false;
         return;
       }
-      const data = snap.val();
+      const data = snap.val() || {};
       const list = Object.keys(data)
         .map((key) => ({ id: key, ...data[key] }))
         .sort((a, b) => Number(b.tanggal || b.timestamp || 0) - Number(a.tanggal || a.timestamp || 0));
@@ -298,6 +318,25 @@ export default function AdminView({ setIsLoading, showToast }) {
       );
     });
 
+    const unsubUsage = safeOnValue('usage_logs', (snap) => {
+      if (!snap.exists()) return setUsageLogs([]);
+      const data = snap.val() || {};
+      setUsageLogs(Object.keys(data).map((id) => ({ id, source: 'usage_logs', ...data[id] })));
+    });
+
+    const unsubTokenLogs = safeOnValue('tokenLogs', (snap) => {
+      if (!snap.exists()) return setTokenLogsAll([]);
+      const data = snap.val() || {};
+      const flat = [];
+      Object.entries(data).forEach(([uid, logs]) => {
+        if (!logs || typeof logs !== 'object') return;
+        Object.entries(logs).forEach(([id, row]) => {
+          flat.push({ id, userUid: row?.userUid || uid, source: 'tokenLogs', ...row });
+        });
+      });
+      setTokenLogsAll(flat);
+    });
+
     return () => {
       unsubUsers();
       unsubTx();
@@ -307,6 +346,8 @@ export default function AdminView({ setIsLoading, showToast }) {
       unsubRules();
       unsubSkpRules();
       unsubRiwayat();
+      unsubUsage();
+      unsubTokenLogs();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -333,22 +374,24 @@ export default function AdminView({ setIsLoading, showToast }) {
     DEFAULT_MENU_CATALOG.forEach((m) => map.set(m.key, { ...m }));
 
     Object.entries(menuRegistry || {}).forEach(([key, cfg]) => {
-      const prev = map.get(key) || {
-        key,
-        label: cfg?.label || key,
+      const normKey = canonicalizeMenuKey(key);
+      const prev = map.get(normKey) || {
+        key: normKey,
+        label: cfg?.label || normKey,
         unitLabel: cfg?.unitLabel || '1 Akses',
         mode: cfg?.mode || 'flat',
         cost: 1,
         unitSize: 1
       };
-      map.set(key, { ...prev, ...cfg, key });
+      map.set(normKey, { ...prev, ...cfg, key: normKey });
     });
 
     Object.keys(menuTokenRules || {}).forEach((key) => {
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
-          label: menuTokenRules[key]?.label || key,
+      const normKey = canonicalizeMenuKey(key);
+      if (!map.has(normKey)) {
+        map.set(normKey, {
+          key: normKey,
+          label: menuTokenRules[key]?.label || normKey,
           unitLabel: menuTokenRules[key]?.unitLabel || '1 Akses',
           mode: menuTokenRules[key]?.mode || 'flat',
           cost: 1,
@@ -359,16 +402,108 @@ export default function AdminView({ setIsLoading, showToast }) {
 
     return Array.from(map.values()).map((m) => {
       const legacy = legacyCostFromPayment(m.key, paymentSettings);
-      const rule = menuTokenRules?.[m.key] || {};
+      const rule =
+        menuTokenRules?.[m.key] ||
+        (m.key === 'generate-skp' ? menuTokenRules?.generate_skp : {}) ||
+        {};
       return {
         ...m,
-        mode: rule.mode || m.mode || 'flat',
+        mode: rule.mode === 'per_n_files' ? 'per_unit' : (rule.mode || m.mode || 'flat'),
         cost: rule.cost !== undefined ? Number(rule.cost) : legacy.cost,
         unitSize: rule.unitSize !== undefined ? Number(rule.unitSize) : legacy.unitSize,
         unitLabel: rule.unitLabel || m.unitLabel || '1 Akses'
       };
     });
   }, [menuRegistry, menuTokenRules, paymentSettings]);
+
+  const { auditRows, userAuditSummaries, anomalyCount } = useMemo(() => {
+    const userMap = new Map();
+    userList.forEach((u) => {
+      userMap.set(u.uid, u);
+      if (u.email) userMap.set(String(u.email).trim().toLowerCase(), u);
+    });
+
+    const combined = [...usageLogs, ...tokenLogsAll].map((row) =>
+      evaluateAuditRecord(row, userMap, menuTokenRules)
+    );
+
+    const dedupMap = new Map();
+    combined.forEach((item) => {
+      const key = `${item.userUid}_${item.menuKey}_${item.timestamp}_${item.actualCost}_${item.type || 'log'}`;
+      const prev = dedupMap.get(key);
+      if (!prev || (prev.before === null && item.before !== null)) {
+        dedupMap.set(key, { ...item, dedupKey: key });
+      }
+    });
+
+    const rows = Array.from(dedupMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+
+    const summaryMap = new Map();
+    userList.forEach((u) => {
+      summaryMap.set(u.uid, {
+        uid: u.uid,
+        nama: u.nama || 'User',
+        email: u.email || '-',
+        saldoSaatIni: Number(u.tokens ?? u.token ?? 0) || 0,
+        totalTopup: 0,
+        totalTerpakai: 0,
+        totalHarusnya: 0,
+        totalRefund: 0,
+        jumlahAktivitas: 0,
+        anomali: 0,
+        menuTerakhir: '-'
+      });
+    });
+
+    rows.forEach((r) => {
+      const entry = summaryMap.get(r.userUid) || {
+        uid: r.userUid,
+        nama: r.nama,
+        email: r.email,
+        saldoSaatIni: 0,
+        totalTopup: 0,
+        totalTerpakai: 0,
+        totalHarusnya: 0,
+        totalRefund: 0,
+        jumlahAktivitas: 0,
+        anomali: 0,
+        menuTerakhir: '-'
+      };
+      entry.jumlahAktivitas += 1;
+      if (r.type === 'credit' && Number(r.amount) > 0) entry.totalTopup += Number(r.amount);
+      if (r.type === 'refund' && Number(r.amount) > 0) entry.totalRefund += Number(r.amount);
+      if (r.isConsume) {
+        entry.totalTerpakai += r.actualCost;
+        entry.totalHarusnya += r.expectedCost;
+        if (entry.menuTerakhir === '-') entry.menuTerakhir = r.menuLabel;
+      }
+      if (r.isAnomaly) entry.anomali += 1;
+      summaryMap.set(r.userUid, entry);
+    });
+
+    const summaries = Array.from(summaryMap.values()).sort(
+      (a, b) => b.anomali - a.anomali || b.totalTerpakai - a.totalTerpakai
+    );
+    const anomalies = rows.filter((r) => r.isAnomaly).length;
+
+    return { auditRows: rows, userAuditSummaries: summaries, anomalyCount: anomalies };
+  }, [userList, usageLogs, tokenLogsAll, menuTokenRules]);
+
+  const filteredAuditRows = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditRows.filter((r) => {
+      if (auditOnlyAnomaly && !r.isAnomaly) return false;
+      if (auditMenuFilter !== 'ALL' && r.menuKey !== auditMenuFilter) return false;
+      if (!q) return true;
+      return (
+        String(r.nama).toLowerCase().includes(q) ||
+        String(r.email).toLowerCase().includes(q) ||
+        String(r.menuLabel).toLowerCase().includes(q) ||
+        String(r.menuKey).toLowerCase().includes(q) ||
+        String(r.keterangan || '').toLowerCase().includes(q)
+      );
+    });
+  }, [auditRows, auditSearch, auditMenuFilter, auditOnlyAnomaly]);
 
   const handleRuleChange = (key, patch) => {
     setMenuTokenRules((prev) => {
@@ -403,6 +538,7 @@ export default function AdminView({ setIsLoading, showToast }) {
       cost: Math.max(0, Number(newMenuForm.cost) || 0),
       unitSize: Math.max(1, Number(newMenuForm.unitSize) || 1),
       unitLabel: newMenuForm.unitLabel.trim() || '1 Akses',
+      enabled: true,
       updatedAt: Date.now()
     };
     try {
@@ -479,6 +615,7 @@ export default function AdminView({ setIsLoading, showToast }) {
     if (!window.confirm(`KONFIRMASI 2: Saldo token akan bertambah +${amt}. Lanjutkan?`)) return;
 
     setProcessingTxId(txId);
+    setIsLoading?.(true);
     notify('loading', 'Memproses Approval...', `Menambah +${amt} Token realtime`);
     try {
       await update(ref(db, `transaksi/${txId}`), {
@@ -488,7 +625,12 @@ export default function AdminView({ setIsLoading, showToast }) {
       const targetUser = userList.find((u) => u.uid === userUid || u.email === userUid);
       const uidTarget = targetUser?.uid || userUid;
       if (uidTarget) {
-        await runTransaction(ref(db, `users/${uidTarget}/tokens`), (curr) => (Number(curr) || 0) + amt);
+        await addUserTokensAtomic(uidTarget, amt, {
+          source: 'approve_payment',
+          email: targetUser?.email || '',
+          nama: targetUser?.nama || 'User',
+          txId
+        });
       }
       await push(ref(db, 'riwayat_admin_global'), {
         uid: uidTarget,
@@ -503,6 +645,7 @@ export default function AdminView({ setIsLoading, showToast }) {
       notify('error', 'Gagal Approval', e.message);
     } finally {
       setProcessingTxId('');
+      setIsLoading?.(false);
     }
   };
 
@@ -527,7 +670,11 @@ export default function AdminView({ setIsLoading, showToast }) {
     notify('loading', 'Top-Up Manual...', `Menambah +${amt} Token`);
     try {
       const targetUser = userList.find((u) => u.uid === userUid);
-      await runTransaction(ref(db, `users/${userUid}/tokens`), (curr) => (Number(curr) || 0) + amt);
+      await addUserTokensAtomic(userUid, amt, {
+        source: 'admin_manual_topup',
+        email: targetUser?.email || '',
+        nama: targetUser?.nama || 'User'
+      });
       await push(ref(db, 'riwayat_admin_global'), {
         uid: userUid,
         emailTarget: targetUser?.email || '',
@@ -557,12 +704,14 @@ export default function AdminView({ setIsLoading, showToast }) {
     const rulesToSave = {};
     mergedMenus.forEach((m) => {
       const r = menuTokenRules[m.key] || m;
+      const rawMode = r.mode || m.mode || 'flat';
       rulesToSave[m.key] = {
         label: m.label,
-        mode: r.mode || 'flat',
+        mode: rawMode === 'per_unit' ? 'per_n_files' : rawMode,
         cost: Math.max(0, Number(r.cost) || 0),
         unitSize: Math.max(1, Number(r.unitSize) || 1),
         unitLabel: r.unitLabel || m.unitLabel,
+        enabled: r.enabled !== false,
         updatedAt: Date.now()
       };
     });
@@ -571,6 +720,7 @@ export default function AdminView({ setIsLoading, showToast }) {
       ...paymentSettings,
       costEgenlap: rulesToSave.egenlap?.cost ?? paymentSettings.costEgenlap,
       costAbsenOcr: rulesToSave['absen-ocr']?.cost ?? paymentSettings.costAbsenOcr,
+      ocrBatchSize: rulesToSave['absen-ocr']?.unitSize ?? paymentSettings.ocrBatchSize ?? 5,
       costAbsenExcel: rulesToSave['absen-excel']?.cost ?? paymentSettings.costAbsenExcel,
       costGenerateSkp: rulesToSave['generate-skp']?.cost ?? paymentSettings.costGenerateSkp,
       costFasdik: rulesToSave.fasdik?.unitSize ?? paymentSettings.costFasdik,
@@ -794,7 +944,6 @@ export default function AdminView({ setIsLoading, showToast }) {
         .animate-center-toast { animation: centerToastPop 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
       `}</style>
 
-      {/* Toast Animasi di Tengah Layar */}
       {centerToast && (
         <div className="fixed inset-0 z-[9999] pointer-events-none">
           <div
@@ -839,7 +988,6 @@ export default function AdminView({ setIsLoading, showToast }) {
         </div>
       )}
 
-      {/* Modal Antrean Notif Pembayaran di Tengah */}
       {isNotifModalOpen && (
         <div className="fixed inset-0 z-[9990] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-3xl max-h-[85vh] rounded-3xl border border-amber-300/50 bg-slate-950 shadow-2xl flex flex-col overflow-hidden">
@@ -895,7 +1043,7 @@ export default function AdminView({ setIsLoading, showToast }) {
         <div className="mb-5">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-[10px] font-black uppercase tracking-widest text-cyan-300 mb-2">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-            Super Admin Command Core • {mergedMenus.length} Menu Realtime
+            Super Admin Command Core • {mergedMenus.length} Menu Realtime • {anomalyCount} Anomali
           </div>
           <h2 className="text-2xl md:text-3xl font-black tracking-tight bg-gradient-to-r from-white via-cyan-200 to-indigo-300 bg-clip-text text-transparent">
             Pusat Kendali Tarif, RHK & Pembayaran
@@ -940,6 +1088,7 @@ export default function AdminView({ setIsLoading, showToast }) {
           ['db-upload', 'fa-cloud-arrow-up', 'Upload Multi-Jabatan Excel'],
           ['skp-drive-rules', 'fa-folder-tree', 'Aturan SKP Drive (RHK 1-9)'],
           ['users', 'fa-users-gear', `User & Konfirmasi WA (${paymentAlerts.length})`],
+          ['audit-riwayat', 'fa-shield-virus', `Audit & Riwayat Token (${anomalyCount})`],
           ['keuangan', 'fa-chart-line', 'Analisa Keuangan'],
           ['qris-setting', 'fa-qrcode', `QRIS, WA & Tarif (${mergedMenus.length} Menu)`]
         ].map(([id, icon, label]) => (
@@ -958,6 +1107,161 @@ export default function AdminView({ setIsLoading, showToast }) {
           </button>
         ))}
       </div>
+
+      {/* TAB: AUDIT & RIWAYAT TOKEN ANTI-KECURANGAN */}
+      {activeAdminTab === 'audit-riwayat' && (
+        <div className="glossy-blue-card p-6 rounded-3xl border border-sky-500/30 space-y-6">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-sky-500/20 pb-4">
+            <div>
+              <h3 className="text-xl font-bold text-cyan-300 flex items-center gap-2">
+                <i className="fa-solid fa-shield-virus text-amber-400" /> Audit Aktivitas User, Tarif Seharusnya & Anti-Kecurangan
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Membandingkan <b className="text-white">Token Terpotong</b> vs <b className="text-amber-300">Tarif Seharusnya</b> serta saldo <b className="text-emerald-300">Sebelum → Sesudah</b> per menu.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => exportJsonToExcel(filteredAuditRows, 'Audit_Riwayat_Token_User.xlsx')}
+              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2 rounded-xl text-xs flex items-center gap-2"
+            >
+              <i className="fa-solid fa-file-excel" /> Export Audit Excel
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-sky-500/20 custom-scrollbar">
+            <table className="w-full text-left text-xs text-slate-200">
+              <thead className="bg-slate-900/95 text-cyan-300 font-bold border-b border-sky-500/30">
+                <tr>
+                  <th className="p-3">User</th>
+                  <th className="p-3 text-center">Top-Up</th>
+                  <th className="p-3 text-center">Terpakai</th>
+                  <th className="p-3 text-center">Harusnya</th>
+                  <th className="p-3 text-center">Refund</th>
+                  <th className="p-3 text-center">Saldo DB</th>
+                  <th className="p-3">Menu Terakhir</th>
+                  <th className="p-3 text-center">Status Audit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {userAuditSummaries.map((s) => (
+                  <tr key={s.uid} className={s.anomali > 0 ? 'bg-rose-500/10' : 'hover:bg-sky-500/5'}>
+                    <td className="p-3 font-bold">
+                      {s.nama}
+                      <div className="text-[10px] text-slate-400 font-normal">{s.email}</div>
+                    </td>
+                    <td className="p-3 text-center font-mono text-emerald-300">+{s.totalTopup}</td>
+                    <td className="p-3 text-center font-mono text-amber-300">{s.totalTerpakai}</td>
+                    <td className="p-3 text-center font-mono text-sky-300">{s.totalHarusnya}</td>
+                    <td className="p-3 text-center font-mono text-indigo-300">{s.totalRefund}</td>
+                    <td className="p-3 text-center font-mono font-black text-white">{s.saldoSaatIni}</td>
+                    <td className="p-3 text-slate-300">{s.menuTerakhir}</td>
+                    <td className="p-3 text-center">
+                      {s.anomali > 0 ? (
+                        <span className="px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-200 font-black text-[10px]">
+                          {s.anomali} Anomali
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-bold text-[10px]">
+                          Bersih
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <input
+              type="text"
+              value={auditSearch}
+              onChange={(e) => setAuditSearch(e.target.value)}
+              placeholder="Cari nama user, email, menu, atau keterangan..."
+              className="md:col-span-6 p-3 text-xs rounded-xl glossy-input"
+            />
+            <select
+              value={auditMenuFilter}
+              onChange={(e) => setAuditMenuFilter(e.target.value)}
+              className="md:col-span-4 p-3 text-xs rounded-xl glossy-input bg-slate-900 font-bold"
+            >
+              <option value="ALL">Semua Menu</option>
+              {mergedMenus.map((m) => (
+                <option key={m.key} value={m.key}>{m.label} ({m.key})</option>
+              ))}
+            </select>
+            <label className="md:col-span-2 flex items-center gap-2 text-xs font-bold text-rose-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={auditOnlyAnomaly}
+                onChange={(e) => setAuditOnlyAnomaly(e.target.checked)}
+                className="rounded"
+              />
+              Anomali saja
+            </label>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-sky-500/20 custom-scrollbar">
+            <table className="w-full text-left text-xs text-slate-200">
+              <thead className="bg-slate-900/95 text-sky-400 font-bold border-b border-sky-500/30">
+                <tr>
+                  <th className="p-3">Waktu</th>
+                  <th className="p-3">User</th>
+                  <th className="p-3">Menu & Unit</th>
+                  <th className="p-3 text-center">Harusnya</th>
+                  <th className="p-3 text-center">Terpotong</th>
+                  <th className="p-3 text-center">Saldo (Awal → Akhir)</th>
+                  <th className="p-3 text-center">Audit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredAuditRows.length === 0 ? (
+                  <tr>
+                    <td colSpan="7" className="p-8 text-center text-slate-500">
+                      Belum ada log aktivitas yang sesuai filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAuditRows.map((r) => (
+                    <tr key={`${r.source}_${r.id}`} className={r.isAnomaly ? 'bg-rose-500/10' : 'hover:bg-sky-500/5'}>
+                      <td className="p-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                        {r.timestamp ? new Date(r.timestamp).toLocaleString('id-ID') : '-'}
+                      </td>
+                      <td className="p-3 font-bold">
+                        {r.nama}
+                        <div className="text-[10px] text-slate-400 font-normal">{r.email}</div>
+                      </td>
+                      <td className="p-3">
+                        <div className="font-bold text-white">{r.menuLabel}</div>
+                        <div className="text-[10px] text-cyan-300 font-mono">{r.menuKey} • {r.fileCount} unit</div>
+                      </td>
+                      <td className="p-3 text-center font-mono text-sky-300">{r.expectedCost} Tkn</td>
+                      <td className="p-3 text-center font-mono font-bold text-amber-300">{r.actualCost} Tkn</td>
+                      <td className="p-3 text-center font-mono text-slate-200 whitespace-nowrap">
+                        {r.before !== null && r.after !== null ? `${r.before} → ${r.after}` : '-'}
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                            r.isAnomaly
+                              ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                              : r.auditStatus === 'BYPASS_ADMIN'
+                                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                          }`}
+                        >
+                          {r.auditStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* TAB: ATURAN SKP DRIVE */}
       {activeAdminTab === 'skp-drive-rules' && (
@@ -1313,7 +1617,9 @@ export default function AdminView({ setIsLoading, showToast }) {
                   );
                   const totalBeliToken = userTx.reduce((acc, curr) => acc + (Number(curr.token) || 0), 0);
                   const totalBeliKali = userTx.length;
-                  const totalGenerate = riwayatGlobal.filter(
+                  const totalGenerate = auditRows.filter(
+                    (r) => r.isConsume && (r.userUid === u.uid || (u.email && r.email === u.email))
+                  ).length || riwayatGlobal.filter(
                     (r) => r.uid === u.uid || (u.email && r.emailTarget === u.email)
                   ).length;
 
@@ -1511,7 +1817,6 @@ export default function AdminView({ setIsLoading, showToast }) {
               </div>
             </div>
 
-            {/* AUTO-MENU TOKEN RULES (2 KOLOM SIMETRIS) */}
             <div className="space-y-3 pt-4 border-t border-sky-500/20">
               <h4 className="text-sm font-bold text-cyan-300 flex items-center gap-2">
                 <i className="fa-solid fa-coins text-amber-400" /> Tarif Token Otomatis Semua Menu (Bebas Diatur Admin)
@@ -1608,7 +1913,6 @@ export default function AdminView({ setIsLoading, showToast }) {
               </div>
             </div>
 
-            {/* PAKET TOKEN */}
             <div className="space-y-3 pt-4 border-t border-sky-500/20">
               <h4 className="text-sm font-bold text-sky-300">Pengaturan Kustom Paket Token (Paket 1, 2, & 3)</h4>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

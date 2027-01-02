@@ -4,7 +4,11 @@ import { signOut, onAuthStateChanged } from 'firebase/auth';
 import { ref, set, update, onValue } from 'firebase/database';
 
 import LoadingSpinner from './components/LoadingSpinner';
-import { SUPER_ADMIN_EMAIL } from './utils/tokenEngine';
+import {
+  SUPER_ADMIN_EMAIL,
+  normalizeTokenRules,
+  calculateDynamicMenuCost
+} from './utils/tokenEngine';
 
 const MODULE_LOADERS = import.meta.glob('./modules/**/*.{jsx,tsx,js,ts}');
 
@@ -184,7 +188,7 @@ function legacyCostFromPayment(key, payment = {}) {
     case 'egenlap':
       return { cost: Number(payment.costEgenlap ?? 1), unitSize: 1 };
     case 'absen-ocr':
-      return { cost: Number(payment.costAbsenOcr ?? 1), unitSize: 5 };
+      return { cost: Number(payment.costAbsenOcr ?? 1), unitSize: Number(payment.ocrBatchSize ?? 5) };
     case 'absen-excel':
       return { cost: Number(payment.costAbsenExcel ?? 1), unitSize: 1 };
     case 'generate-skp':
@@ -246,27 +250,34 @@ export function useRealtimeMenuPricing() {
     };
   }, []);
 
+  const normalizedRules = useMemo(
+    () => normalizeTokenRules(paymentSettings, remoteRules),
+    [paymentSettings, remoteRules]
+  );
+
   const menuCatalog = useMemo(() => {
     const map = new Map();
     DEFAULT_MENU_CATALOG.forEach((m) => map.set(m.key, { ...m }));
 
     Object.entries(menuRegistry || {}).forEach(([key, cfg]) => {
-      const prev = map.get(key) || {
-        key,
-        label: cfg?.label || key,
+      const normKey = key === 'generate_skp' ? 'generate-skp' : key;
+      const prev = map.get(normKey) || {
+        key: normKey,
+        label: cfg?.label || normKey,
         unitLabel: cfg?.unitLabel || '1 Akses',
         mode: cfg?.mode || 'flat',
         cost: 1,
         unitSize: 1
       };
-      map.set(key, { ...prev, ...cfg, key });
+      map.set(normKey, { ...prev, ...cfg, key: normKey });
     });
 
     Object.entries(remoteRules || {}).forEach(([key, rule]) => {
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
-          label: rule?.label || key,
+      const normKey = key === 'generate_skp' ? 'generate-skp' : key;
+      if (!map.has(normKey)) {
+        map.set(normKey, {
+          key: normKey,
+          label: rule?.label || normKey,
           unitLabel: rule?.unitLabel || '1 Akses',
           mode: rule?.mode || 'flat',
           cost: rule?.cost ?? 1,
@@ -277,30 +288,34 @@ export function useRealtimeMenuPricing() {
 
     return Array.from(map.values()).map((m) => {
       const legacy = legacyCostFromPayment(m.key, paymentSettings);
-      const rule = remoteRules?.[m.key] || {};
+      const rule = normalizedRules[m.key] || remoteRules?.[m.key] || {};
+      const mappedMode = rule.mode === 'per_n_files' ? 'per_unit' : (rule.mode || m.mode || 'flat');
       return {
         ...m,
         label: rule.label || m.label,
-        mode: rule.mode || m.mode || 'flat',
+        mode: mappedMode,
         cost: rule.cost !== undefined ? Math.max(0, Number(rule.cost) || 0) : legacy.cost,
         unitSize: rule.unitSize !== undefined ? Math.max(1, Number(rule.unitSize) || 1) : legacy.unitSize,
-        unitLabel: rule.unitLabel || m.unitLabel || '1 Akses'
+        unitLabel: rule.unitLabel || m.unitLabel || '1 Akses',
+        enabled: rule.enabled !== false
       };
     });
-  }, [menuRegistry, remoteRules, paymentSettings]);
+  }, [menuRegistry, remoteRules, paymentSettings, normalizedRules]);
 
   const getMenuTokenRule = useCallback(
     (menuKey) => {
-      const found = menuCatalog.find((m) => m.key === menuKey);
+      const normKey = menuKey === 'generate_skp' ? 'generate-skp' : menuKey;
+      const found = menuCatalog.find((m) => m.key === normKey);
       if (found) return found;
-      const legacy = legacyCostFromPayment(menuKey, paymentSettings);
+      const legacy = legacyCostFromPayment(normKey, paymentSettings);
       return {
-        key: menuKey,
-        label: menuKey,
+        key: normKey,
+        label: normKey,
         mode: 'flat',
         cost: legacy.cost,
         unitSize: legacy.unitSize,
-        unitLabel: '1 Akses'
+        unitLabel: '1 Akses',
+        enabled: true
       };
     },
     [menuCatalog, paymentSettings]
@@ -308,16 +323,10 @@ export function useRealtimeMenuPricing() {
 
   const calculateMenuTokenCost = useCallback(
     (menuKey, units = 1) => {
-      const rule = getMenuTokenRule(menuKey);
-      const safeUnits = Math.max(0, Number(units) || 0);
-      if (safeUnits === 0) return 0;
-      if (rule.mode === 'per_unit') {
-        const size = Math.max(1, Number(rule.unitSize) || 1);
-        return Math.ceil(safeUnits / size) * Math.max(0, Number(rule.cost) || 0);
-      }
-      return Math.max(0, Number(rule.cost) || 0);
+      const calc = calculateDynamicMenuCost(menuKey, paymentSettings, remoteRules, units);
+      return calc.cost;
     },
-    [getMenuTokenRule]
+    [paymentSettings, remoteRules]
   );
 
   useEffect(() => {
@@ -325,17 +334,19 @@ export function useRealtimeMenuPricing() {
       paymentSettings,
       menuRegistry,
       remoteRules,
+      normalizedRules,
       menuCatalog,
       getMenuTokenRule,
       calculateMenuTokenCost,
       lastSyncedAt
     };
-  }, [paymentSettings, menuRegistry, remoteRules, menuCatalog, getMenuTokenRule, calculateMenuTokenCost, lastSyncedAt]);
+  }, [paymentSettings, menuRegistry, remoteRules, normalizedRules, menuCatalog, getMenuTokenRule, calculateMenuTokenCost, lastSyncedAt]);
 
   return {
     paymentSettings,
     menuRegistry,
     remoteRules,
+    normalizedRules,
     menuCatalog,
     getMenuTokenRule,
     calculateMenuTokenCost,
@@ -351,7 +362,7 @@ function normalizeOwnerProfile(raw = {}, authUser = null) {
     raw.nama || authUser?.displayName || (email ? email.split('@')[0] : 'User');
 
   const rawTokens = raw.tokens !== undefined ? raw.tokens : raw.token;
-  const numericTokens = Number.isFinite(Number(rawTokens)) ? Number(rawTokens) : 0;
+  const numericTokens = Number.isFinite(Number(rawTokens)) ? Math.max(0, Math.floor(Number(rawTokens))) : 0;
 
   return {
     ...raw,
@@ -378,6 +389,7 @@ export default function App() {
     paymentSettings,
     menuRegistry,
     remoteRules,
+    normalizedRules,
     menuCatalog,
     getMenuTokenRule,
     calculateMenuTokenCost,
@@ -638,6 +650,7 @@ export default function App() {
       paymentSettings,
       menuRegistry,
       remoteRules,
+      normalizedRules,
       menuCatalog,
       activeMenuRule,
       getMenuTokenRule,
@@ -810,28 +823,12 @@ export default function App() {
       {/* Futuristic Glossy Toast Keyframes & Scrollbar */}
       <style>{`
         @keyframes toastFuturisticIn {
-          0% {
-            opacity: 0;
-            transform: translate3d(28px, -10px, 0) scale(0.94);
-            filter: blur(6px);
-          }
-          100% {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
-            filter: blur(0);
-          }
+          0% { opacity: 0; transform: translate3d(28px, -10px, 0) scale(0.94); filter: blur(6px); }
+          100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
         }
         @keyframes toastFuturisticOut {
-          0% {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
-            filter: blur(0);
-          }
-          100% {
-            opacity: 0;
-            transform: translate3d(24px, -8px, 0) scale(0.95);
-            filter: blur(4px);
-          }
+          0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+          100% { opacity: 0; transform: translate3d(24px, -8px, 0) scale(0.95); filter: blur(4px); }
         }
         @keyframes toastProgressShrink {
           0% { width: 100%; }
@@ -841,32 +838,14 @@ export default function App() {
           0% { transform: translateX(-160%) skewX(-24deg); }
           100% { transform: translateX(320%) skewX(-24deg); }
         }
-        .animate-toast-in {
-          animation: toastFuturisticIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-        .animate-toast-out {
-          animation: toastFuturisticOut 0.24s cubic-bezier(0.4, 0, 1, 1) forwards;
-        }
-        .animate-glossy-sweep {
-          animation: glossySweep 3.2s ease-in-out infinite;
-        }
-        .pb-safe {
-          padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-        }
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 6px;
-          height: 6px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: rgba(56, 189, 248, 0.22);
-          border-radius: 9999px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: rgba(56, 189, 248, 0.42);
-        }
+        .animate-toast-in { animation: toastFuturisticIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        .animate-toast-out { animation: toastFuturisticOut 0.24s cubic-bezier(0.4, 0, 1, 1) forwards; }
+        .animate-glossy-sweep { animation: glossySweep 3.2s ease-in-out infinite; }
+        .pb-safe { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.22); border-radius: 9999px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.42); }
       `}</style>
 
       {/* Midnight Blue Ambient Glows & Subtle Techno Grid */}
@@ -891,7 +870,6 @@ export default function App() {
                   : 'bg-gradient-to-br from-[#071930]/95 via-[#0a2748]/90 to-[#040c18]/95 border-sky-300/55 shadow-[0_20px_50px_rgba(14,165,233,0.32),inset_0_1px_1px_rgba(255,255,255,0.24)]'
           }`}
         >
-          {/* Glossy Light Sweep */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="h-full w-1/3 bg-gradient-to-r from-transparent via-white/[0.12] to-transparent animate-glossy-sweep" />
           </div>
