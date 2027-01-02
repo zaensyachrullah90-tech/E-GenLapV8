@@ -503,12 +503,15 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  // Calm Tech Frosted Loading Fallback
   const fallbackSpinner = (
-    <div className="min-h-[320px] w-full rounded-3xl bg-slate-950/80 border border-sky-400/25 backdrop-blur-xl flex flex-col items-center justify-center gap-3 text-sky-300 text-sm font-bold shadow-[0_20px_50px_rgba(2,132,199,0.18)]">
-      <div className="h-11 w-11 rounded-2xl bg-gradient-to-b from-sky-400/25 to-blue-600/20 border border-sky-300/40 flex items-center justify-center shadow-[0_0_24px_rgba(56,189,248,0.3)]">
-        <i className="fa-solid fa-bolt-lightning text-lg text-amber-300 animate-pulse" />
+    <div className="min-h-[380px] w-full rounded-[28px] bg-[#142029]/45 border border-[#b4d2d8]/15 backdrop-blur-2xl flex flex-col items-center justify-center gap-4 text-[#a8c8dc] shadow-[0_24px_60px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)]">
+      <div className="relative h-14 w-14 rounded-2xl bg-gradient-to-br from-[#a3b899]/25 to-[#8abeb7]/20 border border-[#a3b899]/40 flex items-center justify-center shadow-[0_0_28px_rgba(163,184,153,0.18)]">
+        <i className="fa-solid fa-leaf text-xl text-[#c5dec0] animate-pulse" />
       </div>
-      <span>Memuat modul 3D...</span>
+      <span className="text-xs font-medium tracking-[0.18em] uppercase text-[#c8dce2]/80">
+        Menyiapkan ruang kerja...
+      </span>
     </div>
   );
 
@@ -667,33 +670,35 @@ export default function App() {
     : `fa-solid ${activeMenuObj?.icon || 'fa-cube'}`;
 
   const renderSidebarContent = () => (
-    <>
+    <div className="flex flex-col h-full justify-between">
       <div>
-        <div className="flex items-center justify-between gap-3 mb-7 px-2">
-          <div className="flex items-center gap-3">
-            <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-sky-300 via-cyan-400 to-blue-700 flex items-center justify-center shadow-[0_10px_28px_rgba(56,189,248,0.45),inset_0_1px_0_rgba(255,255,255,0.65)] border border-white/30">
-              <i className="fa-solid fa-bolt text-slate-950 text-xl fa-3d-icon"></i>
+        {/* Brand Header Simetris (h-[72px]) */}
+        <div className="h-[72px] flex items-center justify-between gap-3 px-2 mb-4 border-b border-white/[0.07]">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-[#a3b899] via-[#8abeb7] to-[#a8c8dc] flex items-center justify-center shadow-[0_6px_20px_rgba(138,190,183,0.28),inset_0_1px_1px_rgba(255,255,255,0.65)] shrink-0">
+              <i className="fa-solid fa-bolt text-[#102027] text-base"></i>
             </div>
-            <div>
-              <h1 className="text-xl font-black bg-gradient-to-r from-white via-sky-200 to-emerald-200 bg-clip-text text-transparent">
+            <div className="min-w-0">
+              <h1 className="text-[17px] font-bold tracking-tight text-[#eef4f6] truncate">
                 E-GenLap Suite
               </h1>
-              <p className="text-[10px] text-sky-300 font-bold tracking-widest">
-                3D GLASS SYSTEM
+              <p className="text-[10px] text-[#a3b899] font-medium tracking-[0.16em] uppercase">
+                Calm Glass System
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="md:hidden h-9 w-9 rounded-xl bg-slate-900/90 border border-white/15 text-slate-300 flex items-center justify-center"
+            className="lg:hidden h-8 w-8 rounded-xl bg-white/[0.06] border border-white/[0.1] text-[#b4c8d0] hover:text-white flex items-center justify-center transition-colors"
             aria-label="Tutup menu"
           >
-            <i className="fa-solid fa-xmark"></i>
+            <i className="fa-solid fa-xmark text-sm"></i>
           </button>
         </div>
 
-        <nav className="space-y-1.5">
+        {/* Navigation List — Breathable & Anti-Fatigue */}
+        <nav className="space-y-1.5 px-0.5">
           {menuList.map((m) => {
             const iconClass = String(m.icon || '').startsWith('fa-brands ')
               ? m.icon
@@ -705,24 +710,24 @@ export default function App() {
               <button
                 key={m.id}
                 onClick={() => handleSelectTab(m.id)}
-                className={`group w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl font-bold text-sm transition-all duration-300 relative overflow-hidden ${
+                className={`group w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-[13.5px] font-medium transition-all duration-300 relative ${
                   isActive
-                    ? 'bg-gradient-to-r from-sky-400/30 via-cyan-500/20 to-blue-600/30 text-white border border-sky-300/60 shadow-[0_10px_26px_rgba(14,165,233,0.28),inset_0_1px_0_rgba(255,255,255,0.28)] translate-x-0.5'
-                    : 'text-slate-400 hover:text-white hover:bg-white/[0.06] border border-transparent hover:border-white/10'
+                    ? 'bg-gradient-to-r from-[#a3b899]/22 via-[#8abeb7]/14 to-[#a8c8dc]/12 text-[#f2f7f5] border border-[#a3b899]/35 shadow-[0_8px_24px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.12)]'
+                    : 'text-[#9eb4bc] hover:text-[#e8f0f2] hover:bg-white/[0.045] border border-transparent'
                 }`}
               >
                 <span
-                  className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+                  className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
                     isActive
-                      ? 'bg-gradient-to-b from-sky-300 to-blue-600 text-slate-950 shadow-[0_4px_12px_rgba(56,189,248,0.5)]'
-                      : 'bg-slate-900/80 border border-white/10 text-slate-400 group-hover:text-sky-300'
+                      ? 'bg-[#a3b899] text-[#102027] shadow-[0_4px_14px_rgba(163,184,153,0.35)]'
+                      : 'bg-white/[0.04] border border-white/[0.06] text-[#8da5ae] group-hover:text-[#b8d4cf] group-hover:bg-white/[0.08]'
                   }`}
                 >
-                  <i className={`${iconClass} text-sm fa-3d-icon`}></i>
+                  <i className={`${iconClass} text-xs`}></i>
                 </span>
-                <span className="truncate flex-1 text-left">{m.label}</span>
+                <span className="truncate flex-1 text-left tracking-[0.01em]">{m.label}</span>
                 {isLocked && (
-                  <i className="fa-solid fa-lock text-[10px] text-rose-400 ml-auto opacity-80"></i>
+                  <i className="fa-solid fa-lock text-[10px] text-[#d4a3a3] ml-auto opacity-85"></i>
                 )}
               </button>
             );
@@ -730,71 +735,117 @@ export default function App() {
         </nav>
       </div>
 
-      <div className="glossy-blue-card p-4 rounded-2xl bg-gradient-to-b from-slate-900/85 to-slate-950/95 backdrop-blur-xl border border-sky-400/35 shadow-[0_14px_34px_rgba(2,132,199,0.2),inset_0_1px_0_rgba(255,255,255,0.18)] space-y-3 mt-4 shrink-0">
+      {/* Bento Glass Token & Profile Card */}
+      <div className="p-4 rounded-[22px] bg-gradient-to-b from-white/[0.06] to-white/[0.02] backdrop-blur-xl border border-[#b4d2d8]/15 shadow-[0_12px_32px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.12)] space-y-3.5 mt-6 shrink-0">
         <div className="flex justify-between items-center">
-          <span className="text-xs text-slate-400 font-medium">Sisa Token AI</span>
-          <span className="text-[10px] bg-sky-400/20 text-sky-200 px-2.5 py-0.5 rounded-full font-black border border-sky-300/40">
-            {isSuperAdmin ? 'SUPER ADMIN' : 'USER'}
+          <span className="text-[11px] text-[#9eb4bc] font-medium">Sisa Token AI</span>
+          <span className="text-[9.5px] bg-[#a3b899]/18 text-[#c9dec4] px-2.5 py-0.5 rounded-full font-semibold tracking-wider border border-[#a3b899]/30 uppercase">
+            {isSuperAdmin ? 'Super Admin' : 'User'}
           </span>
         </div>
-        <div className="text-2xl font-black bg-gradient-to-r from-sky-300 via-cyan-200 to-amber-300 bg-clip-text text-transparent">
-          {isSuperAdmin ? 'Unlimited ♾️' : `${liveTokenCount} Token`}
+        <div className="text-[22px] font-bold tracking-tight bg-gradient-to-r from-[#eef5f0] via-[#b8d8d0] to-[#a8c8dc] bg-clip-text text-transparent">
+          {isSuperAdmin ? 'Unlimited ∞' : `${liveTokenCount} Token`}
         </div>
-        <div className="text-[10px] text-slate-400 truncate font-mono" title={ownerIdentity.email}>
-          Owner: <span className="text-slate-200">{ownerIdentity.email || ownerIdentity.nama}</span>
+        <div className="text-[11px] text-[#8fa5ad] truncate font-mono border-t border-white/[0.07] pt-2.5" title={ownerIdentity.email}>
+          <i className="fa-regular fa-user mr-1.5 text-[#8abeb7]"></i>
+          <span className="text-[#dce7ea]">{ownerIdentity.email || ownerIdentity.nama}</span>
         </div>
         <button
           onClick={handleLogout}
-          className="w-full py-2.5 bg-gradient-to-b from-rose-500/25 to-rose-950/50 hover:from-rose-500/40 text-rose-200 border border-rose-400/45 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+          className="w-full py-2.5 bg-[#c98b8b]/12 hover:bg-[#c98b8b]/22 text-[#eccaca] border border-[#c98b8b]/30 rounded-xl font-medium text-xs transition-all flex items-center justify-center gap-2"
         >
-          <i className="fa-solid fa-power-off"></i> Keluar Akun
+          <i className="fa-solid fa-arrow-right-from-bracket text-[11px]"></i> Keluar Akun
         </button>
       </div>
-    </>
+    </div>
   );
 
-  const mobileBottomMenus = menuList.slice(0, 5);
+  const mobileBottomMenus = menuList.slice(0, 4);
 
   return (
-    <div className="flex flex-col md:flex-row min-h-dvh w-full overflow-x-hidden bg-[#030712] text-slate-100 font-sans relative">
-      {/* 3D Glossy Ambient Background */}
-      <div className="fixed -top-32 -left-24 w-[480px] h-[480px] bg-sky-500/15 rounded-full blur-[130px] pointer-events-none" />
-      <div className="fixed -bottom-32 -right-24 w-[520px] h-[520px] bg-amber-400/10 rounded-full blur-[140px] pointer-events-none" />
+    <div className="flex flex-col lg:flex-row h-dvh w-full overflow-hidden bg-[#0e171e] text-[#e6eef0] font-sans relative selection:bg-[#a3b899]/30">
+      {/* Custom Calm Tech Animations & Scrollbar */}
+      <style>{`
+        @keyframes calmToastIn {
+          0% { opacity: 0; transform: translateY(-10px) scale(0.97); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes calmToastProgress {
+          0% { width: 100%; }
+          100% { width: 0%; }
+        }
+        .animate-calm-toast {
+          animation: calmToastIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .pb-safe {
+          padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 6px;
+          height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: rgba(168, 200, 220, 0.16);
+          border-radius: 9999px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: rgba(163, 184, 153, 0.32);
+        }
+      `}</style>
 
-      {/* Toast 3D Digital Modern */}
+      {/* Soothing Ambient Glows (Sage, Seafoam, Warm Glow & Powder Blue) */}
+      <div className="fixed -top-40 -left-32 w-[520px] h-[520px] bg-[#a3b899]/12 rounded-full blur-[140px] pointer-events-none" />
+      <div className="fixed top-1/3 -right-40 w-[480px] h-[480px] bg-[#a8c8dc]/12 rounded-full blur-[140px] pointer-events-none" />
+      <div className="fixed -bottom-44 left-1/3 w-[520px] h-[520px] bg-[#d8c4a6]/8 rounded-full blur-[150px] pointer-events-none" />
+
+      {/* Toast Calm Glassmorphism */}
       {toast && (
         <div
           key={toast.id}
-          className={`fixed top-5 right-5 z-[9999] max-w-sm w-[92vw] rounded-2xl border backdrop-blur-2xl overflow-hidden transition-all duration-300 ${
+          className={`fixed top-5 right-5 left-5 sm:left-auto z-[9999] sm:w-[375px] rounded-[20px] border backdrop-blur-2xl overflow-hidden animate-calm-toast ${
             toast.type === 'success'
-              ? 'bg-gradient-to-br from-slate-950/95 via-emerald-950/80 to-slate-950/95 border-emerald-400/70 text-emerald-50 shadow-[0_18px_45px_rgba(16,185,129,0.32),inset_0_1px_0_rgba(255,255,255,0.18)]'
+              ? 'bg-[#14221d]/88 border-[#a3b899]/45 shadow-[0_18px_45px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.16)]'
               : toast.type === 'error'
-                ? 'bg-gradient-to-br from-slate-950/95 via-rose-950/80 to-slate-950/95 border-rose-400/70 text-rose-50 shadow-[0_18px_45px_rgba(244,63,94,0.35),inset_0_1px_0_rgba(255,255,255,0.18)]'
+                ? 'bg-[#26181a]/88 border-[#d49696]/45 shadow-[0_18px_45px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.16)]'
                 : toast.type === 'warning'
-                  ? 'bg-gradient-to-br from-slate-950/95 via-amber-950/80 to-slate-950/95 border-amber-400/70 text-amber-50 shadow-[0_18px_45px_rgba(245,158,11,0.35),inset_0_1px_0_rgba(255,255,255,0.18)]'
-                  : 'bg-gradient-to-br from-slate-950/95 via-sky-950/80 to-slate-950/95 border-sky-400/70 text-sky-50 shadow-[0_18px_45px_rgba(14,165,233,0.35),inset_0_1px_0_rgba(255,255,255,0.18)]'
+                  ? 'bg-[#252117]/88 border-[#d4c094]/45 shadow-[0_18px_45px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.16)]'
+                  : 'bg-[#142029]/88 border-[#a8c8dc]/45 shadow-[0_18px_45px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.16)]'
           }`}
         >
-          <div className="p-4 flex items-start gap-3">
-            <div className="h-9 w-9 rounded-xl bg-slate-900/90 border border-white/15 flex items-center justify-center shrink-0 mt-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+          <div className="p-4 flex items-start gap-3.5">
+            <div
+              className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 border ${
+                toast.type === 'success'
+                  ? 'bg-[#a3b899]/20 border-[#a3b899]/35 text-[#c5dec0]'
+                  : toast.type === 'error'
+                    ? 'bg-[#d49696]/20 border-[#d49696]/35 text-[#eccaca]'
+                    : toast.type === 'warning'
+                      ? 'bg-[#d4c094]/20 border-[#d4c094]/35 text-[#f0e3c2]'
+                      : 'bg-[#a8c8dc]/20 border-[#a8c8dc]/35 text-[#cde2ef]'
+              }`}
+            >
               <i
                 className={`fa-solid ${
                   toast.type === 'success'
-                    ? 'fa-circle-check text-emerald-400'
+                    ? 'fa-circle-check'
                     : toast.type === 'error'
-                      ? 'fa-circle-xmark text-rose-400'
+                      ? 'fa-circle-xmark'
                       : toast.type === 'warning'
-                        ? 'fa-triangle-exclamation text-amber-400'
-                        : 'fa-bolt text-sky-400'
-                } text-lg`}
+                        ? 'fa-triangle-exclamation'
+                        : 'fa-sparkles'
+                } text-sm`}
               />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="text-xs font-black uppercase tracking-wider flex items-center gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#f2f6f7] flex items-center gap-2">
                 <span className="truncate">{toast.title}</span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 font-mono text-white/80 shrink-0">3D</span>
               </div>
-              <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">{toast.message}</div>
+              <div className="text-[12px] text-[#bfd0d6] mt-1 leading-relaxed break-words">
+                {toast.message}
+              </div>
               {toast.actionLabel && toast.actionTab && (
                 <button
                   type="button"
@@ -802,33 +853,35 @@ export default function App() {
                     handleSelectTab(toast.actionTab);
                     setToast(null);
                   }}
-                  className="mt-2.5 px-3 py-1.5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 hover:brightness-105 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-[0_6px_16px_rgba(245,158,11,0.4)]"
+                  className="mt-3 px-3.5 py-1.5 rounded-xl bg-[#a3b899] hover:bg-[#b2c7a8] text-[#102027] text-[11px] font-semibold tracking-wide transition-colors"
                 >
-                  <i className="fa-solid fa-coins mr-1" /> {toast.actionLabel}
+                  <i className="fa-solid fa-coins mr-1.5" /> {toast.actionLabel}
                 </button>
               )}
             </div>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="text-slate-400 hover:text-white"
+              className="text-[#8fa5ad] hover:text-white transition-colors p-1"
               aria-label="Tutup notifikasi"
             >
-              <i className="fa-solid fa-xmark" />
+              <i className="fa-solid fa-xmark text-sm" />
             </button>
           </div>
-          <div className="h-1 w-full bg-slate-950/90">
+          <div className="h-[3px] w-full bg-white/[0.06]">
             <div
-              className={`h-full transition-all ease-linear ${
+              className={`h-full ${
                 toast.type === 'success'
-                  ? 'bg-emerald-400'
+                  ? 'bg-[#a3b899]'
                   : toast.type === 'error'
-                    ? 'bg-rose-400'
+                    ? 'bg-[#d49696]'
                     : toast.type === 'warning'
-                      ? 'bg-amber-400'
-                      : 'bg-sky-400'
+                      ? 'bg-[#d4c094]'
+                      : 'bg-[#a8c8dc]'
               }`}
-              style={{ width: '100%', transitionDuration: `${toast.duration}ms` }}
+              style={{
+                animation: `calmToastProgress ${toast.duration}ms linear forwards`
+              }}
             />
           </div>
         </div>
@@ -845,63 +898,72 @@ export default function App() {
         />
       )}
 
-      {/* Sidebar Desktop 3D Glass */}
-      <aside className="hidden md:flex flex-col w-72 glossy-blue-card bg-gradient-to-b from-slate-900/80 via-slate-950/85 to-slate-950/95 backdrop-blur-2xl border-r border-sky-400/25 p-5 shrink-0 justify-between overflow-y-auto custom-scrollbar relative z-20 shadow-[12px_0_40px_rgba(2,132,199,0.12)]">
+      {/* Sidebar Desktop — Soft Frosted Glass */}
+      <aside className="hidden lg:flex flex-col w-[276px] bg-[#131e26]/55 backdrop-blur-2xl border-r border-white/[0.07] px-5 pb-5 shrink-0 overflow-y-auto custom-scrollbar relative z-20">
         {renderSidebarContent()}
       </aside>
 
-      {/* Sidebar Mobile Drawer */}
+      {/* Sidebar Mobile / Tablet Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-[9995] md:hidden flex">
+        <div className="fixed inset-0 z-[9995] lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-md"
+            className="fixed inset-0 bg-[#080f14]/70 backdrop-blur-md"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex flex-col w-72 max-w-[85vw] h-full glossy-blue-card bg-gradient-to-b from-slate-900/95 to-slate-950/95 backdrop-blur-2xl border-r border-sky-400/35 p-5 justify-between overflow-y-auto custom-scrollbar">
+          <aside className="relative z-10 flex flex-col w-[285px] max-w-[85vw] h-full bg-[#131e26]/92 backdrop-blur-2xl border-r border-white/[0.1] px-5 pb-5 overflow-y-auto custom-scrollbar shadow-2xl">
             {renderSidebarContent()}
           </aside>
         </div>
       )}
 
-      <div className="flex-grow flex flex-col min-h-dvh overflow-hidden relative z-10">
-        <header className="h-16 glossy-blue-card bg-slate-950/75 backdrop-blur-2xl border-b border-sky-400/25 px-4 md:px-6 flex items-center justify-between shrink-0 gap-3 shadow-[0_8px_30px_rgba(2,132,199,0.1),inset_0_1px_0_rgba(255,255,255,0.08)]">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col h-full overflow-hidden relative z-10 min-w-0">
+        {/* Topbar Header Simetris (h-[72px]) */}
+        <header className="h-[72px] bg-[#131e26]/50 backdrop-blur-2xl border-b border-white/[0.07] px-4 sm:px-6 lg:px-8 flex items-center justify-between shrink-0 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden h-10 w-10 rounded-xl bg-slate-900/90 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]"
+              className="lg:hidden h-10 w-10 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[#b8d4cf] flex items-center justify-center shrink-0 hover:bg-white/[0.09] transition-colors"
               aria-label="Buka menu navigasi"
             >
-              <i className="fa-solid fa-bars text-base"></i>
+              <i className="fa-solid fa-bars text-sm"></i>
             </button>
-            <h2 className="text-base md:text-lg font-extrabold text-white capitalize flex items-center gap-2.5 truncate">
-              <span className="h-8 w-8 rounded-xl bg-sky-400/15 border border-sky-300/35 flex items-center justify-center shrink-0">
-                <i className={`${activeMenuIconClass} text-sky-300 text-sm`}></i>
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="h-9 w-9 rounded-xl bg-[#a3b899]/16 border border-[#a3b899]/30 flex items-center justify-center shrink-0">
+                <i className={`${activeMenuIconClass} text-[#c5dec0] text-sm`}></i>
               </span>
-              <span className="truncate">{activeMenuObj?.label || 'E-GenLap Suite'}</span>
-            </h2>
+              <h2 className="text-[15px] sm:text-lg font-semibold text-[#eef4f6] tracking-tight truncate">
+                {activeMenuObj?.label || 'E-GenLap Suite'}
+              </h2>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => handleSelectTab('token')}
-              className="bg-gradient-to-b from-amber-400/25 to-amber-600/15 hover:from-amber-400/35 border border-amber-300/50 px-3 py-1.5 rounded-xl font-mono text-xs font-black text-amber-200 shadow-[0_6px_18px_rgba(245,158,11,0.2),inset_0_1px_0_rgba(255,255,255,0.25)] transition-all"
+              className="flex items-center gap-1.5 bg-[#d8c4a6]/14 hover:bg-[#d8c4a6]/22 border border-[#d8c4a6]/35 px-3.5 py-2 rounded-xl font-mono text-xs font-semibold text-[#efe3ce] transition-all"
             >
-              <i className="fa-solid fa-coins mr-1" />
-              {isSuperAdmin ? '∞' : `${liveTokenCount} Tkn`}
+              <i className="fa-solid fa-coins text-[#e5cfa8]" />
+              <span>{isSuperAdmin ? '∞' : `${liveTokenCount} Tkn`}</span>
             </button>
-            <div className="hidden sm:block bg-slate-900/80 border border-sky-400/35 px-3 py-1.5 rounded-xl font-mono text-xs font-bold text-sky-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-              {clockWITA}
+            <div className="hidden sm:flex items-center gap-2 bg-white/[0.04] border border-white/[0.08] px-3.5 py-2 rounded-xl font-mono text-xs font-medium text-[#b8d4e0]">
+              <i className="fa-regular fa-clock text-[11px] text-[#8abeb7]"></i>
+              <span>{clockWITA}</span>
             </div>
           </div>
         </header>
 
-        <main className="flex-grow overflow-y-auto p-4 md:p-8 pb-24 md:pb-8 custom-scrollbar">
-          {renderActiveRoute()}
+        {/* Breathable Main Workspace (Bento-ready container) */}
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 pb-28 lg:pb-10 custom-scrollbar">
+          <div className="max-w-7xl mx-auto w-full">
+            {renderActiveRoute()}
+          </div>
         </main>
 
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-slate-950/90 backdrop-blur-2xl border-t border-sky-400/30 px-2 flex items-center justify-around shadow-[0_-10px_30px_rgba(2,132,199,0.2)]">
+        {/* Mobile / Tablet Floating Glass Bottom Navigation */}
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#121c23]/88 backdrop-blur-2xl border-t border-white/[0.09] px-3 pt-2 pb-safe flex items-center justify-around">
           {mobileBottomMenus.map((m) => {
             const iconClass = String(m.icon || '').startsWith('fa-brands ')
               ? m.icon
@@ -912,13 +974,13 @@ export default function App() {
                 key={m.id}
                 type="button"
                 onClick={() => handleSelectTab(m.id)}
-                className={`flex flex-col items-center justify-center px-2 py-1 rounded-xl text-[10px] font-bold min-w-0 transition-all ${
+                className={`flex flex-col items-center justify-center px-3 py-1.5 rounded-2xl text-[10px] font-medium min-w-0 transition-all ${
                   active
-                    ? 'text-sky-200 bg-sky-400/20 border border-sky-300/40 shadow-[0_4px_14px_rgba(56,189,248,0.25)]'
-                    : 'text-slate-400'
+                    ? 'text-[#e5f1ea] bg-[#a3b899]/22 border border-[#a3b899]/35'
+                    : 'text-[#8ea5ad] hover:text-[#dce7ea]'
                 }`}
               >
-                <i className={`${iconClass} text-sm mb-0.5`}></i>
+                <i className={`${iconClass} text-sm mb-1`}></i>
                 <span className="truncate max-w-[64px]">{m.label.split(' ')[0]}</span>
               </button>
             );
@@ -926,9 +988,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="flex flex-col items-center justify-center px-2 py-1 rounded-xl text-[10px] font-bold text-amber-300"
+            className="flex flex-col items-center justify-center px-3 py-1.5 rounded-2xl text-[10px] font-medium text-[#d8c4a6] hover:bg-white/[0.05] transition-all"
           >
-            <i className="fa-solid fa-grid-2 text-sm mb-0.5"></i>
+            <i className="fa-solid fa-table-cells-large text-sm mb-1"></i>
             <span>Semua</span>
           </button>
         </nav>
@@ -943,16 +1005,16 @@ function ModulePlaceholder({ title, icon, detail = '' }) {
     : `fa-solid ${icon || 'fa-cube'}`;
 
   return (
-    <div className="max-w-4xl mx-auto glossy-blue-card bg-gradient-to-b from-slate-900/85 to-slate-950/95 backdrop-blur-2xl p-8 rounded-3xl border border-sky-400/35 text-center shadow-[0_20px_50px_rgba(2,132,199,0.2),inset_0_1px_0_rgba(255,255,255,0.16)]">
-      <div className="h-20 w-20 rounded-3xl bg-sky-400/15 border border-sky-300/35 flex items-center justify-center mx-auto mb-4 shadow-[0_10px_25px_rgba(56,189,248,0.22)]">
-        <i className={`${iconClass} text-4xl text-sky-300 fa-3d-icon`}></i>
+    <div className="max-w-2xl mx-auto bg-white/[0.04] backdrop-blur-2xl p-8 sm:p-10 rounded-[28px] border border-white/[0.09] text-center shadow-[0_20px_50px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.08)] mt-6">
+      <div className="h-20 w-20 rounded-[22px] bg-[#a3b899]/14 border border-[#a3b899]/28 flex items-center justify-center mx-auto mb-5">
+        <i className={`${iconClass} text-3xl text-[#b8d4c0]`}></i>
       </div>
-      <h3 className="text-xl font-bold text-white mb-2">{title}</h3>
-      <p className="text-xs text-slate-400 max-w-md mx-auto">
+      <h3 className="text-xl font-semibold text-[#eef4f6] mb-2 tracking-tight">{title}</h3>
+      <p className="text-xs sm:text-sm text-[#9eb4bc] max-w-md mx-auto leading-relaxed">
         Modul ini aktif atau sedang menunggu file komponennya di-upload ke repository.
       </p>
       {detail && (
-        <p className="mt-3 text-[11px] font-mono text-amber-300/90 bg-slate-950/80 border border-amber-400/25 rounded-xl px-3 py-2 inline-block">
+        <p className="mt-4 text-[11px] font-mono text-[#e5cfa8] bg-black/25 border border-[#d8c4a6]/25 rounded-xl px-4 py-2 inline-block break-all">
           {detail}
         </p>
       )}
@@ -962,18 +1024,18 @@ function ModulePlaceholder({ title, icon, detail = '' }) {
 
 function TokenEmptyGate({ setActiveTab }) {
   return (
-    <div className="max-w-xl mx-auto glossy-blue-card bg-gradient-to-b from-slate-900/85 to-slate-950/95 backdrop-blur-2xl p-10 rounded-3xl border border-rose-400/45 text-center mt-10 shadow-[0_25px_60px_rgba(244,63,94,0.2),inset_0_1px_0_rgba(255,255,255,0.16)]">
-      <div className="h-24 w-24 rounded-full bg-rose-500/15 border-2 border-rose-400/50 flex items-center justify-center mx-auto mb-6 relative shadow-[0_0_30px_rgba(244,63,94,0.25)]">
-        <i className="fa-solid fa-coins text-5xl text-rose-400 fa-3d-icon"></i>
-        <i className="fa-solid fa-lock absolute -bottom-2 -right-2 text-2xl text-slate-200 bg-slate-900 rounded-full p-2 border border-rose-400/50"></i>
+    <div className="max-w-lg mx-auto bg-white/[0.045] backdrop-blur-2xl p-8 sm:p-10 rounded-[28px] border border-[#d49696]/30 text-center mt-10 shadow-[0_24px_60px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)]">
+      <div className="h-20 w-20 rounded-[22px] bg-[#d49696]/15 border border-[#d49696]/35 flex items-center justify-center mx-auto mb-6 relative">
+        <i className="fa-solid fa-coins text-4xl text-[#e2b0b0]"></i>
+        <i className="fa-solid fa-lock absolute -bottom-2 -right-2 text-base text-[#eef4f6] bg-[#18242c] rounded-full p-2 border border-[#d49696]/40"></i>
       </div>
-      <h3 className="text-2xl font-black text-white mb-3 tracking-wide">AKSES DITOLAK</h3>
-      <p className="text-sm text-slate-300 max-w-sm mx-auto mb-8 leading-relaxed">
+      <h3 className="text-xl font-semibold text-[#f2f6f7] mb-2.5 tracking-wide">Akses Terbatas</h3>
+      <p className="text-sm text-[#a6bcc4] max-w-sm mx-auto mb-8 leading-relaxed">
         Maaf, Anda tidak memiliki sisa Token AI untuk mengakses fitur premium ini. Silakan melakukan Top-Up Token untuk melanjutkan.
       </p>
       <button
         onClick={() => setActiveTab('token')}
-        className="w-full btn-3d-blue bg-gradient-to-b from-sky-300 via-cyan-400 to-blue-600 py-4 rounded-xl font-black text-slate-950 shadow-[0_14px_32px_rgba(14,165,233,0.45),inset_0_1px_0_rgba(255,255,255,0.65)] uppercase tracking-widest text-sm transition-transform hover:scale-[1.02]"
+        className="w-full bg-gradient-to-r from-[#a3b899] via-[#8abeb7] to-[#a8c8dc] hover:brightness-105 py-3.5 rounded-2xl font-semibold text-[#102027] shadow-[0_10px_28px_rgba(138,190,183,0.28)] tracking-wide text-sm transition-all hover:scale-[1.01]"
       >
         <i className="fa-solid fa-cart-shopping mr-2"></i> Beli Token Sekarang
       </button>
