@@ -11,7 +11,6 @@ import {
   buildKemensosExcelWorkbook
 } from '../../utils/excelEngine';
 
-
 export default function AbsenExcelView({
   userProfile,
   ownerIdentity,
@@ -74,9 +73,6 @@ export default function AbsenExcelView({
     setIsLoading({ active: true, text, progress, stepLabel, current, total });
   };
 
-  // ========================================================
-  // SINKRONISASI HARGA TOKEN ADMIN (EXPORT + UPLOAD PARAF/TTD) & RIWAYAT
-  // ========================================================
   useEffect(() => {
     const syncPricingFromPayment = (data = {}) => {
       if (data.costAbsenExcel !== undefined) {
@@ -350,9 +346,6 @@ export default function AbsenExcelView({
     }
   };
 
-  // =======================================================================
-  // 1. MESIN EXPORT PDF F4 LANDSCAPE (330x215mm • RAPI TANPA TERPOTONG)
-  // =======================================================================
   const handleExportPDF = async () => {
     const sisaToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
     const totalCost = getTotalTokenCost();
@@ -643,9 +636,6 @@ export default function AbsenExcelView({
     }
   };
 
-  // =======================================================================
-  // 2. MESIN EXPORT EXCEL (MENGGUNAKAN EXCEL TEMPLATE UTILS)
-  // =======================================================================
   const handleExportKemensos = async () => {
     const sisaToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
     const totalCost = getTotalTokenCost();

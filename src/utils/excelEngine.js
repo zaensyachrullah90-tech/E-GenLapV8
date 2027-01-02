@@ -12,6 +12,40 @@ export const BORDER_ALL_THIN = {
   right: { style: 'thin', color: { rgb: '000000' } }
 };
 
+/**
+ * 1. FUNGSI EXPORT STANDARD (Wajib dipertahankan untuk absenOcrView.jsx)
+ */
+export const exportJsonToExcel = (data = [], fileName = 'Export_Data', sheetName = 'Sheet1') => {
+  try {
+    if (!data || !data.length) {
+      alert('Tidak ada data yang dapat diekspor!');
+      return;
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(data);
+    const keys = Object.keys(data[0]);
+    const wscols = keys.map((key) => {
+      const maxLength = Math.max(
+        key.length,
+        ...data.map((row) => {
+          const val = row[key];
+          return val ? val.toString().length : 0;
+        })
+      );
+      return { wch: maxLength + 4 };
+    });
+    worksheet['!cols'] = wscols;
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+    const safeFileName = String(fileName || 'Export_Data').replace(/\.xlsx$/i, '');
+    XLSX.writeFile(workbook, `${safeFileName}.xlsx`);
+  } catch (error) {
+    console.error('Gagal Excel:', error);
+    alert('Terjadi kesalahan: ' + error.message);
+  }
+};
+
 export function extractNameFromFilename(filename = '') {
   return String(filename)
     .replace(/\.(xlsx|xls|csv)$/i, '')
@@ -161,7 +195,7 @@ export function buildKemensosExcelWorkbook({
   const merges = [];
   let currentRow = 0;
 
-  const totalCols = 18; // NO, NAMA, NIP + (5 hari * 3 kolom)
+  const totalCols = 18;
 
   blocks.forEach((blockDays) => {
     aoa.push([
@@ -265,6 +299,13 @@ export function buildKemensosExcelWorkbook({
     currentRow += 2;
   });
 
+  const emptyRow = Array(totalCols).fill('');
+  const sig1 = [...emptyRow]; sig1[13] = 'Mengetahui,'; aoa.push(sig1);
+  const sig2 = [...emptyRow]; sig2[13] = meta.pejabatJabatan || 'Pejabat Penandatangan'; aoa.push(sig2);
+  aoa.push([]); aoa.push([]); aoa.push([]);
+  const sig3 = [...emptyRow]; sig3[13] = meta.pejabatNama || ''; aoa.push(sig3);
+  const sig4 = [...emptyRow]; sig4[13] = `NIP. ${meta.pejabatNip || ''}`; aoa.push(sig4);
+
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!merges'] = merges;
   ws['!pageSetup'] = { paperSize: 14, orientation: 'landscape', scale: 85 };
@@ -279,3 +320,23 @@ export function buildKemensosExcelWorkbook({
   XLSX.utils.book_append_sheet(wb, ws, 'Absen_Kemensos');
   return wb;
 }
+
+/**
+ * 2. FUNGSI EXPORT TEMPLATE KEMENSOS (Kompatibilitas lama)
+ */
+export const generateKemensosExcel = (records = [], meta = {}, filename = 'Absen_Kemensos.xlsx') => {
+  try {
+    const blocks = getEffectiveWorkdayBlocks(meta.bulanTahun);
+    const wb = buildKemensosExcelWorkbook({
+      blocks,
+      meta,
+      parsedRecords: records,
+      signatures: {}
+    });
+    const safeFileName = String(filename || 'Absen_Kemensos').replace(/\.xlsx$/i, '');
+    XLSX.writeFile(wb, `${safeFileName}.xlsx`);
+  } catch (error) {
+    console.error('Gagal Kemensos Excel:', error);
+    alert('Terjadi kesalahan: ' + error.message);
+  }
+};
