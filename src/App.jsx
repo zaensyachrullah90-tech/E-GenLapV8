@@ -157,15 +157,15 @@ function safeLazy(relPath, fallbackTitle = 'Modul', keywords = []) {
 
 const AuthLandingView = safeLazy('./modules/auth/authView', 'Login', ['authview', 'login']);
 const DashboardView = safeLazy('./modules/dashboard/dashboardView', 'Beranda', ['dashboardview', 'beranda']);
-const EgenlapView = safeLazy('./modules/egenlap/EgenlapView', 'E-GenLap AI & SKP', ['egenlapview', 'egenlap']);
+const EgenlapView = safeLazy('./modules/egenlap/EgenlapView', 'Auto Laporan AI', ['egenlapview', 'egenlap']);
 const SettingsView = safeLazy('./modules/settings/settingsView', 'Pengaturan', ['settingsview', 'settings']);
 const BuyTokenView = safeLazy('./modules/token/tokenView', 'Beli Token', ['tokenview', 'buytoken', 'token']);
 const AdminView = safeLazy('./modules/admin/adminView', 'Super Admin', ['adminview', 'superadmin', 'admin']);
-const AbsenOcrView = safeLazy('./modules/absen-ocr/absenOcrView', 'OCR Absen (Foto)', ['absenocr', 'ocr']);
-const AbsenExcelView = safeLazy('./modules/absen-excel/absenExcelView', 'Excel Converter', ['absenexcel', 'excelconverter']);
-const DriveUploaderView = safeLazy('./modules/drive/driveUploaderView', 'Arsip G-Drive', ['driveuploader', 'arsipdrive']);
-const SkpDriveUploaderView = safeLazy('./modules/drive/SkpDriveUploaderView', 'SKP Drive', ['skpdriveuploader', 'skpdrive']);
-const FasdikView = safeLazy('./modules/fasdik/FasdikView', 'Form Fasdik Excel', ['fasdikview', 'fasdik']);
+const AbsenOcrView = safeLazy('./modules/absen-ocr/absenOcrView', 'Generate Absen E-SDM', ['absenocr', 'ocr']);
+const AbsenExcelView = safeLazy('./modules/absen-excel/absenExcelView', 'Generate ABsen Manual', ['absenexcel', 'excelconverter']);
+const DriveUploaderView = safeLazy('./modules/drive/driveUploaderView', 'Upload Laporan Harian', ['driveuploader', 'arsipdrive']);
+const SkpDriveUploaderView = safeLazy('./modules/drive/SkpDriveUploaderView', 'Upload laporan tahunan', ['skpdriveuploader', 'skpdrive']);
+const FasdikView = safeLazy('./modules/fasdik/FasdikView', 'Form Fasdik Excel', ['form fasdik', 'fasdik']);
 const AbsenP2K2View = safeLazy('./modules/absen-p2k2/AbsenP2K2View', 'Absen P2K2 (AI)', ['absenp2k2', 'p2k2']);
 
 const DEFAULT_MENU_CATALOG = [
