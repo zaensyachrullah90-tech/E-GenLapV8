@@ -213,28 +213,28 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     return { rhkNo: null, source: 'Tidak Terdeteksi' };
   }, []);
 
-  const resolveSingleFolderName = useCallback((rhkNo, fileName, relativePath) => {
-    const activity = extractActivityOnly(fileName, relativePath ? stripDatesAndExtensions(relativePath.split('/')[0]) : '');
-    const upperActivity = activity.toUpperCase();
+  // DIPERBAIKI: Selalu gunakan 1 folder tunggal per RHK + Tahun (tanpa memecah per nama aktivitas)
+  const resolveSingleFolderName = useCallback((rhkNo) => {
+    const yr = String(tahunSkp || '2026').trim();
     if (rhkNo) {
       const rule = skpRules.rhkFolders.find((r) => Number(r.no) === Number(rhkNo));
       const baseRhk = stripDatesAndExtensions(rule?.nama || `RHK ${rhkNo}`).toUpperCase();
-      if (upperActivity && !baseRhk.includes(upperActivity)) {
-        return `${baseRhk} - ${upperActivity}`;
-      }
-      return baseRhk;
+      return baseRhk.includes(yr) ? baseRhk : `${baseRhk} ${yr}`;
     }
-    return upperActivity || 'LAIN-LAIN';
-  }, [skpRules.rhkFolders]);
+    return `LAIN-LAIN ${yr}`;
+  }, [skpRules.rhkFolders, tahunSkp]);
 
-  const makeExactSignature = useCallback((name, size, folderName) => {
-    return `${String(folderName || '').toLowerCase()}__${normalizeName(name)}__${Number(size) || 0}`;
+  // DIPERBAIKI: Signature mencocokkan nama + ukuran di seluruh isi Google Drive
+  const makeExactSignature = useCallback((name, size) => {
+    return `${normalizeName(name)}__${Number(size) || 0}`;
   }, []);
 
+  // DIPERBAIKI: Nama folder utama selalu menyertakan tahun SKP (mis. "SKP TAHUNAN 2026")
   const getRootFolderName = useCallback(() => {
-    const clean = stripDatesAndExtensions(skpRules.rootFolderTemplate || 'SKP TAHUNAN');
-    return clean || 'SKP TAHUNAN';
-  }, [skpRules.rootFolderTemplate]);
+    const clean = stripDatesAndExtensions(skpRules.rootFolderTemplate || 'SKP TAHUNAN').toUpperCase();
+    const yr = String(tahunSkp || '2026').trim();
+    return clean.includes(yr) ? clean : `${clean} ${yr}`;
+  }, [skpRules.rootFolderTemplate, tahunSkp]);
 
   const computeAccurateDriveStats = useCallback((rawFiles = [], folderSummary = []) => {
     const counts = {
@@ -276,11 +276,11 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
   const mergeFolderLinks = useCallback((incomingLinks = [], rootId = '', rootName = '', replaceExisting = false) => {
     const map = new Map();
     if (!replaceExisting) {
-      savedFolderLinks.forEach((item) => { if (item?.link) map.set(item.label || item.link, item); });
+      savedFolderLinks.forEach((item) => { if (item?.link) map.set(normalizeName(item.label || item.link), item); });
     }
     if (rootId) {
       const rootUrl = `https://drive.google.com/drive/folders/${rootId}`;
-      map.set(rootName || 'Folder Utama', {
+      map.set(normalizeName(rootName || 'Folder Utama'), {
         label: rootName || 'Folder Utama',
         link: rootUrl,
         folderId: rootId,
@@ -293,7 +293,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     (Array.isArray(incomingLinks) ? incomingLinks : []).forEach((item) => {
       if (!item?.link) return;
       const label = item.label || item.name || 'Folder Kegiatan';
-      map.set(label, {
+      map.set(normalizeName(label), {
         label,
         link: item.link,
         folderId: item.folderId || extractFolderId(item.link) || '',
@@ -399,16 +399,19 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const checkDuplicateInFolder = useCallback((name, size, folderName, driveFilesOverride = null, metaOverride = null) => {
-    const sig = makeExactSignature(name, size, folderName);
+  // DIPERBAIKI: Cek seluruh file yang ada di Drive berdasarkan nama & ukuran
+  const checkDuplicateInFolder = useCallback((name, size, _folderName, driveFilesOverride = null, metaOverride = null) => {
+    const sig = makeExactSignature(name, size);
     const metaList = metaOverride || uploadedFilesMeta;
     const driveList = driveFilesOverride || driveContents.files;
 
-    const inDrive = driveList.some((f) => makeExactSignature(f.name, f.size, f.folderName) === sig);
-    if (inDrive) return { dup: true, source: 'Sudah ada di Drive (digabung dalam folder yang sama)' };
+    const foundInDrive = driveList.find((f) => makeExactSignature(f.name, f.size) === sig);
+    if (foundInDrive) {
+      return { dup: true, source: `Sudah ada di Drive (${foundInDrive.folderName || 'Root'})` };
+    }
 
-    const inMeta = metaList.some((m) => makeExactSignature(m.name, m.size, m.folderName) === sig);
-    if (inMeta) return { dup: true, source: 'Sudah ada di riwayat (digabung dalam folder yang sama)' };
+    const inMeta = metaList.some((m) => makeExactSignature(m.name, m.size) === sig);
+    if (inMeta) return { dup: true, source: 'Sudah ada di riwayat upload' };
 
     return { dup: false, source: null };
   }, [uploadedFilesMeta, driveContents.files, makeExactSignature]);
@@ -428,7 +431,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       : checkDuplicateInFolder(name, size, singleFolderName, driveFilesOverride);
 
     return {
-      signature: makeExactSignature(name, size, singleFolderName),
+      signature: makeExactSignature(name, size),
       name,
       size: Number(size) || 0,
       ext: getFileExt(name),
@@ -538,7 +541,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       if (!silent) {
         showToast('success', 'Drive Tersinkron', `${stats.totalFiles} file & ${mergedLinks.length} link folder cocok dengan Drive.`);
       }
-      return { driveFiles: stats.files, mergedLinks };
+      return { driveFiles: stats.files, mergedLinks, folderSummary: stats.folderSummary };
     } catch (err) {
       if (!silent) showToast('error', 'Gagal Scan Drive', err.message);
       return null;
@@ -724,7 +727,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
         monthLabel,
         folderName: singleFolderName,
         subfolders: [singleFolderName],
-        signature: makeExactSignature(trimmed, f.size, singleFolderName)
+        signature: makeExactSignature(trimmed, f.size)
       };
     }));
     showToast('info', 'Nama Diganti', `Nama file diubah menjadi "${trimmed}".`);
@@ -800,7 +803,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       const rhkBucket = det.rhkNo ? `RHK ${det.rhkNo}` : 'LAIN-LAIN';
       const monthLabel = detectMonthLabel(`${item.relativePath || ''} ${item.name || ''}`);
       const singleFolderName = resolveSingleFolderName(det.rhkNo, item.name, item.relativePath);
-      const sig = makeExactSignature(item.name, item.size, singleFolderName);
+      const sig = makeExactSignature(item.name, item.size);
 
       const isBatchDup = seenInBatch.has(sig);
       seenInBatch.add(sig);
@@ -831,7 +834,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     showToast(
       'info',
       'Scan Selesai',
-      `${queue.length} file siap upload ke folder tunggal (${dupOnly} file ganda tetap digabung di folder yang sama).`
+      `${queue.length} file siap upload ke folder tunggal (${dupOnly} file ganda terdeteksi di Drive/batch).`
     );
   };
 
@@ -910,25 +913,49 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     }
   };
 
+  // DIPERBAIKI: Cek dulu folder di Google Drive, hanya buat yang belum ada
   const handleScanAndInitFolders = async () => {
     const rootId = extractFolderId(folderId);
     if (!rootId) return showToast('warning', 'ID Kosong', 'Masukkan Link atau ID Folder Google Drive terlebih dahulu.');
 
-    pushLoadingProgress({ active: true, text: 'Menyiapkan Folder Tunggal RHK 1–9...', stepLabel: `Tahun ${tahunSkp}`, progress: 40 });
+    const yr = String(tahunSkp || '2026').trim();
+    const expectedRootName = getRootFolderName();
+    const rhkFoldersPayload = skpRules.rhkFolders.map((r) => {
+      const base = stripDatesAndExtensions(r.nama || `RHK ${r.no}`).toUpperCase();
+      return base.includes(yr) ? base : `${base} ${yr}`;
+    });
+
+    pushLoadingProgress({ active: true, text: `Mengecek ${expectedRootName} & RHK 1–9 ${yr}...`, stepLabel: `Tahun ${yr}`, progress: 30 });
     try {
-      const rhkFoldersPayload = skpRules.rhkFolders.map((r) => stripDatesAndExtensions(r.nama));
+      const existingScan = await handleScanDriveContents(true, rootId);
+      const existingNames = new Set(
+        (existingScan?.mergedLinks || savedFolderLinks || [])
+          .filter((l) => !l.isRoot)
+          .map((l) => normalizeName(l.label))
+      );
+
+      const missingRhkFolders = rhkFoldersPayload.filter((name) => !existingNames.has(normalizeName(name)));
+
+      if (missingRhkFolders.length === 0) {
+        showToast('success', 'Folder Sudah Lengkap', `Seluruh folder ${expectedRootName} & RHK 1–9 ${yr} sudah ada di Google Drive.`);
+        return;
+      }
+
       let res;
       try {
         const token = await ensureOwnerDriveToken(false);
-        res = await initSkpFoldersDirect(token, rootId, getRootFolderName(), rhkFoldersPayload);
+        res = await initSkpFoldersDirect(token, rootId, expectedRootName, missingRhkFolders);
       } catch {
         const response = await fetch(GAS_URL, {
           method: 'POST', redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
-            action: 'INIT_SKP_FOLDERS', folderId: rootId,
-            rootFolderName: getRootFolderName(), rhkFolders: rhkFoldersPayload,
-            userUid: effectiveOwner.uid, userEmail: effectiveOwner.email
+            action: 'INIT_SKP_FOLDERS',
+            folderId: rootId,
+            rootFolderName: expectedRootName,
+            rhkFolders: missingRhkFolders,
+            userUid: effectiveOwner.uid,
+            userEmail: effectiveOwner.email
           })
         });
         res = await response.json();
@@ -937,15 +964,18 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
       const rootUrl = res.rootFolderUrl || `https://drive.google.com/drive/folders/${rootId}`;
       setScanResult({ ...res, rootFolderUrl: rootUrl });
-      const mergedLinks = mergeFolderLinks(res.rhkLinks || [], res.rootFolderId || rootId, getRootFolderName());
+      const mergedLinks = mergeFolderLinks(res.rhkLinks || [], res.rootFolderId || rootId, expectedRootName);
       setSavedFolderLinks(mergedLinks);
 
       if (effectiveOwner.uid) {
         await update(ref(db, `users/${effectiveOwner.uid}`), sanitizeForFirebase({
-          driveFolderId: folderId, skpFolderLinks: mergedLinks, skpRootFolderName: getRootFolderName()
+          driveFolderId: folderId,
+          skpFolderLinks: mergedLinks,
+          skpRootFolderName: expectedRootName
         }));
       }
-      showToast('success', 'Folder Siap', `${res.createdCount} folder baru dibuat, ${res.existingCount} sudah ada (tanpa tanggal).`);
+
+      showToast('success', 'Folder Siap', `${res.createdCount} folder baru dibuat, ${rhkFoldersPayload.length - missingRhkFolders.length} sudah ada.`);
       await handleScanDriveContents(true, rootId);
     } catch (err) {
       showToast('error', 'Gagal Scan', err.message);
@@ -1112,6 +1142,18 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       const newlyMeta = [];
       const folderIdCache = new Map();
 
+      // DIPERBAIKI: Pre-fill cache dari folder yang sudah ada di Drive
+      savedFolderLinks.forEach((l) => {
+        if (!l.isRoot && l.folderId && l.label) {
+          folderIdCache.set(normalizeName(l.label), l.folderId);
+        }
+      });
+      driveContents.folderSummary.forEach((fs) => {
+        if (fs.folderId && fs.name) {
+          folderIdCache.set(normalizeName(fs.name), fs.folderId);
+        }
+      });
+
       const hasHugeFile = cappedQueue.some((f) => Number(f.size || 0) >= 25 * 1024 * 1024);
       const effectiveBatchSize = hasHugeFile ? 1 : BATCH_SIZE;
 
@@ -1127,10 +1169,11 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
           if (activeOauthToken) {
             for (const f of batch) {
               const targetFolderName = f.folderName || f.subfolders?.[0] || f.rhkBucket;
-              let targetParentId = folderIdCache.get(targetFolderName);
+              const cacheKey = normalizeName(targetFolderName);
+              let targetParentId = folderIdCache.get(cacheKey);
               if (!targetParentId) {
                 targetParentId = await ensureSingleFolder(activeOauthToken, rootId, targetFolderName);
-                folderIdCache.set(targetFolderName, targetParentId);
+                folderIdCache.set(cacheKey, targetParentId);
               }
 
               const onChunk = (sent, totalBytes) => {
@@ -1158,8 +1201,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                 if (uploadErr?.status === 401) {
                   clearCachedUserDriveToken(ownerKey);
                   activeOauthToken = await ensureOwnerDriveToken(true);
-                  targetParentId = await ensureSingleFolder(activeOauthToken, rootId, targetFolderName);
-                  folderIdCache.set(targetFolderName, targetParentId);
+                  targetParentId = folderIdCache.get(cacheKey) || await ensureSingleFolder(activeOauthToken, rootId, targetFolderName);
+                  folderIdCache.set(cacheKey, targetParentId);
                   created = await uploadFileAsOwner(
                     activeOauthToken,
                     targetParentId,
@@ -1262,8 +1305,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
       const combinedMeta = [...uploadedFilesMeta];
       newlyMeta.forEach((m) => {
-        const sig = makeExactSignature(m.name, m.size, m.folderName);
-        if (!combinedMeta.some((x) => makeExactSignature(x.name, x.size, x.folderName) === sig)) {
+        const sig = makeExactSignature(m.name, m.size);
+        if (!combinedMeta.some((x) => makeExactSignature(x.name, x.size) === sig)) {
           combinedMeta.push(m);
         }
       });
@@ -1612,7 +1655,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                 <input type="file" webkitdirectory="true" directory="true" multiple onChange={handleFolderSelect} className="hidden" />
                 <i className="fa-solid fa-folder-open text-3xl text-amber-400 mb-2" />
                 <span className="text-sm font-bold text-white">Upload Folder Langsung</span>
-                <span className="text-[10px] text-slate-400 mt-1 text-center">1 folder kegiatan tanpa tanggal; file ganda digabung di folder sama</span>
+                <span className="text-[10px] text-slate-400 mt-1 text-center">Cek folder RHK tahun otomatis; file ganda terdeteksi di seluruh Drive</span>
               </label>
 
               <label className="flex flex-col items-center justify-center border-2 border-dashed border-emerald-500/40 rounded-2xl p-6 bg-slate-900/50 hover:bg-slate-900/80 cursor-pointer">

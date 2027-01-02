@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '../../config/firebase';
 import { ref, onValue, remove, set } from 'firebase/database';
 
@@ -46,14 +46,48 @@ const isPendingTx = (t) =>
 
 const isSuccessTx = (t) => t.status === 'Sukses' || t.status === 'Disetujui';
 
+const parseFiniteNumber = (val) => {
+  if (val === undefined || val === null || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+};
+
+const getLogMenuLabel = (log) => {
+  const raw =
+    log?.menu ||
+    log?.menuKey ||
+    log?.fitur ||
+    log?.feature ||
+    log?.jenisLaporan ||
+    'Fitur Sistem';
+  return String(raw).trim() || 'Fitur Sistem';
+};
+
 const getLogCost = (log) => {
-  if (log.cost !== undefined && log.cost !== null && log.cost !== '') {
-    const parsed = Number(log.cost);
-    return Number.isNaN(parsed) ? 0 : parsed;
+  const candidates = [
+    log?.cost,
+    log?.tokenCost,
+    log?.tokensUsed,
+    log?.deducted,
+    log?.tokenDeducted,
+    log?.amount
+  ];
+  for (const c of candidates) {
+    const parsed = parseFiniteNumber(c);
+    if (parsed !== null) return Math.max(0, parsed);
   }
-  const st = String(log.status || '').toUpperCase();
-  if (st.includes('GAGAL') || st.includes('SKIP')) return 0;
+  const st = String(log?.status || '').toUpperCase();
+  if (st.includes('GAGAL') || st.includes('SKIP') || st.includes('REFUND')) return 0;
   return 1;
+};
+
+const isLogBelongsToUser = (log, user) => {
+  if (!user) return false;
+  const logUid = log?.userUid || log?.uid || '';
+  if (user.uid && logUid) return logUid === user.uid;
+  const userEmail = String(user.email || '').toLowerCase();
+  const logEmail = String(log?.email || log?.emailTarget || '').toLowerCase();
+  return Boolean(userEmail && logEmail && userEmail === logEmail);
 };
 
 function BrandEmblemBadge({ src, sizeClass = 'h-14 w-14', onFallback }) {
@@ -128,9 +162,6 @@ export default function DashboardView({ userProfile, setActiveTab }) {
       }
     });
 
-    // =======================================================================
-    // FIX UTAMA: MENGGABUNGKAN DATA DARI 'usage_logs' DAN 'riwayat_admin_global'
-    // =======================================================================
     let logsA = [];
     let logsB = [];
 
@@ -195,9 +226,6 @@ export default function DashboardView({ userProfile, setActiveTab }) {
     };
   }, [userProfile]);
 
-  // =======================================================================
-  // SOLUSI JALAN TERBAIK: FITUR BACKUP & CLEAR DATABASE KHUSUS ADMIN
-  // =======================================================================
   const handleBackupAndClearLogs = async () => {
     if (!isAdmin) return;
 
@@ -207,16 +235,24 @@ export default function DashboardView({ userProfile, setActiveTab }) {
     if (!window.confirm(confirmMessage)) return;
 
     try {
-      const headers = ['ID_Transaksi', 'Waktu', 'UID_User', 'Nama_User', 'Fitur_Menu', 'Detail_Kegiatan', 'Token_Terpakai'];
+      const headers = [
+        'ID_Transaksi',
+        'Waktu',
+        'UID_User',
+        'Nama_User',
+        'Fitur_Menu',
+        'Detail_Kegiatan',
+        'Token_Terpakai'
+      ];
       const csvRows = [headers.join(',')];
 
       usageLogs.forEach((log) => {
         const waktu = new Date(log.timestamp || log.tanggal || 0).toLocaleString('id-ID').replace(/,/g, '');
         const nama = `"${(log.nama || log.namaPetugas || 'User').replace(/"/g, '""')}"`;
-        const menu = `"${(log.menu || 'Fitur AI').replace(/"/g, '""')}"`;
+        const menu = `"${getLogMenuLabel(log).replace(/"/g, '""')}"`;
         const ket = `"${String(log.keterangan || log.title || '').replace(/"/g, '""')}"`;
 
-        const row = [log.id, waktu, log.userUid, nama, menu, ket, getLogCost(log)];
+        const row = [log.id, waktu, log.userUid || log.uid || '', nama, menu, ket, getLogCost(log)];
         csvRows.push(row.join(','));
       });
 
@@ -224,7 +260,9 @@ export default function DashboardView({ userProfile, setActiveTab }) {
       const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      const timestampLabel = new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }).replace(/ /g, '_');
+      const timestampLabel = new Date()
+        .toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })
+        .replace(/ /g, '_');
 
       link.href = url;
       link.setAttribute('download', `Backup_Riwayat_EGenLap_V8_${timestampLabel}.csv`);
@@ -320,7 +358,10 @@ export default function DashboardView({ userProfile, setActiveTab }) {
 
     ctx.textAlign = 'right';
     ctx.font = '11px Inter, Arial, sans-serif';
-    const formattedDate = new Date(tx.tanggal || Date.now()).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+    const formattedDate = new Date(tx.tanggal || Date.now()).toLocaleString('id-ID', {
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    });
     ctx.fillText(formattedDate, 530, 161);
 
     drawSolidLine(200, 2);
@@ -402,7 +443,14 @@ export default function DashboardView({ userProfile, setActiveTab }) {
     ctx.textAlign = 'center';
     ctx.fillText('TRANSAKSI TERVERIFIKASI SISTEM', 290, 590);
     ctx.font = '10px "Courier New", Courier, monospace';
-    ctx.fillText(`KODE VERIFIKASI: EG8-TX-${(tx.id || 'VALID').slice(-8).toUpperCase()} • WAKTU: ${new Date().toISOString().slice(0, 19).replace('T', ' ')}`, 290, 610);
+    ctx.fillText(
+      `KODE VERIFIKASI: EG8-TX-${(tx.id || 'VALID').slice(-8).toUpperCase()} • WAKTU: ${new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace('T', ' ')}`,
+      290,
+      610
+    );
 
     drawSolidLine(650, 1);
 
@@ -423,39 +471,89 @@ export default function DashboardView({ userProfile, setActiveTab }) {
     link.click();
   };
 
-  const displayTokens = isAdmin ? '∞ Unlimited' : `${liveUser?.tokens ?? userProfile?.tokens ?? 0} Token`;
+  const currentBalanceNum = Number(liveUser?.tokens ?? userProfile?.tokens ?? 0) || 0;
+  const displayTokens = isAdmin ? '∞ Unlimited' : `${currentBalanceNum} Token`;
 
-  const myTxList = allTxList.filter((t) => t.userUid === liveUser.uid || (liveUser.email && t.email === liveUser.email));
-  const myLogs = usageLogs.filter((l) => l.userUid === liveUser.uid || (liveUser.email && l.email === liveUser.email));
+  const myTxList = allTxList.filter(
+    (t) => t.userUid === liveUser.uid || (liveUser.email && t.email === liveUser.email)
+  );
+  const myLogs = usageLogs.filter((l) => isLogBelongsToUser(l, liveUser));
 
-  const totalTokenDibeliUser = myTxList.filter(isSuccessTx).reduce((acc, c) => acc + (Number(c.token) || 0), 0);
-  const totalTokenDigunakanUser = myLogs.reduce((acc, c) => acc + getLogCost(c), 0);
+  const myLogsWithCalc = useMemo(() => {
+    const asc = [...myLogs].sort(
+      (a, b) => new Date(a.timestamp || a.tanggal || 0).getTime() - new Date(b.timestamp || b.tanggal || 0).getTime()
+    );
+
+    const totalCostAll = asc.reduce((sum, l) => sum + getLogCost(l), 0);
+    const explicitBefore = parseFiniteNumber(asc[0]?.balanceBefore ?? asc[0]?.saldoAwal);
+    let runningSaldo =
+      explicitBefore !== null ? explicitBefore : Math.max(0, currentBalanceNum + totalCostAll);
+
+    const calcByKey = new Map();
+    asc.forEach((log) => {
+      const cost = getLogCost(log);
+      const before =
+        parseFiniteNumber(log?.balanceBefore ?? log?.saldoAwal) ?? runningSaldo;
+      const after =
+        parseFiniteNumber(log?.balanceAfter ?? log?.saldoAkhir ?? log?.remaining) ??
+        Math.max(0, before - cost);
+      runningSaldo = after;
+      calcByKey.set(`${log._source || 'log'}:${log.id}`, {
+        cost,
+        before,
+        after,
+        menu: getLogMenuLabel(log)
+      });
+    });
+
+    return myLogs.map((log) => ({
+      ...log,
+      _calc: calcByKey.get(`${log._source || 'log'}:${log.id}`) || {
+        cost: getLogCost(log),
+        before: null,
+        after: null,
+        menu: getLogMenuLabel(log)
+      }
+    }));
+  }, [myLogs, currentBalanceNum]);
+
+  const totalTokenDibeliUser = myTxList
+    .filter(isSuccessTx)
+    .reduce((acc, c) => acc + (Number(c.token) || 0), 0);
+  const totalTokenDigunakanUser = myLogsWithCalc.reduce((acc, c) => acc + c._calc.cost, 0);
   const pendingTxUserCount = myTxList.filter(isPendingTx).length;
 
   const getIconForMenu = (name) => {
     if (name.includes('E-GENLAP') || name.includes('SKP')) return 'fa-bolt text-sky-400 bg-sky-500/20';
-    if (name.includes('OCR') || name.includes('FOTO') || name.includes('KAMERA')) return 'fa-camera text-emerald-400 bg-emerald-500/20';
-    if (name.includes('EXCEL') || name.includes('MERGE') || name.includes('SPLIT')) return 'fa-file-excel text-indigo-400 bg-indigo-500/20';
-    if (name.includes('FOLDER') || name.includes('ZIP') || name.includes('TREE')) return 'fa-folder-tree text-amber-400 bg-amber-500/20';
-    if (name.includes('DRIVE') || name.includes('ARSIP') || name.includes('UPLOAD')) return 'fa-google-drive text-amber-400 bg-amber-500/20';
-    if (name.includes('INVIT') || name.includes('UNDANG')) return 'fa-envelope-open-text text-rose-400 bg-rose-500/20';
-    if (name.includes('NOTULEN') || name.includes('RAPAT') || name.includes('VOICE')) return 'fa-microphone-lines text-fuchsia-400 bg-fuchsia-500/20';
-    if (name.includes('MAPS') || name.includes('GPS') || name.includes('LOKASI')) return 'fa-map-location-dot text-red-400 bg-red-500/20';
+    if (name.includes('OCR') || name.includes('FOTO') || name.includes('KAMERA'))
+      return 'fa-camera text-emerald-400 bg-emerald-500/20';
+    if (name.includes('EXCEL') || name.includes('MERGE') || name.includes('SPLIT'))
+      return 'fa-file-excel text-indigo-400 bg-indigo-500/20';
+    if (name.includes('FOLDER') || name.includes('ZIP') || name.includes('TREE'))
+      return 'fa-folder-tree text-amber-400 bg-amber-500/20';
+    if (name.includes('DRIVE') || name.includes('ARSIP') || name.includes('UPLOAD'))
+      return 'fa-google-drive text-amber-400 bg-amber-500/20';
+    if (name.includes('INVIT') || name.includes('UNDANG'))
+      return 'fa-envelope-open-text text-rose-400 bg-rose-500/20';
+    if (name.includes('NOTULEN') || name.includes('RAPAT') || name.includes('VOICE'))
+      return 'fa-microphone-lines text-fuchsia-400 bg-fuchsia-500/20';
+    if (name.includes('MAPS') || name.includes('GPS') || name.includes('LOKASI'))
+      return 'fa-map-location-dot text-red-400 bg-red-500/20';
     return 'fa-microchip text-slate-400 bg-slate-500/20';
   };
 
   const generateDynamicFeatureCards = () => {
     const featureMap = {};
-    const logsToProcess = isAdmin ? usageLogs : myLogs;
+    const logsToProcess = isAdmin ? usageLogs : myLogsWithCalc;
 
     logsToProcess.forEach((log) => {
-      const rawMenu = log.menu || log.fitur || log.feature || 'Fitur Lainnya';
-      const menuName = String(rawMenu).toUpperCase();
+      const menuName = getLogMenuLabel(log).toUpperCase();
+      const cost = log._calc ? log._calc.cost : getLogCost(log);
 
       if (!featureMap[menuName]) {
         featureMap[menuName] = { name: menuName, tokenUsed: 0, count: 0 };
       }
-      featureMap[menuName].tokenUsed += getLogCost(log);
+      featureMap[menuName].tokenUsed += cost;
       featureMap[menuName].count += 1;
     });
 
@@ -466,7 +564,10 @@ export default function DashboardView({ userProfile, setActiveTab }) {
       const [iconName, textColor, bgColor] = iconClass.split(' ');
 
       return (
-        <div key={idx} className="p-4 rounded-2xl bg-slate-900/80 border border-sky-500/20 flex justify-between items-center group shadow-sm hover:border-sky-500/50 transition-all">
+        <div
+          key={idx}
+          className="p-4 rounded-2xl bg-slate-900/80 border border-sky-500/20 flex justify-between items-center group shadow-sm hover:border-sky-500/50 transition-all"
+        >
           <div>
             <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wide">{feat.name}</div>
             <div className={`text-lg font-black mt-0.5 ${textColor}`}>{feat.tokenUsed} Token</div>
@@ -492,17 +593,12 @@ export default function DashboardView({ userProfile, setActiveTab }) {
 
   const adminSummaryData = userList
     .map((u) => {
-      const uLogs = usageLogs.filter(
-        (l) =>
-          l.userUid === u.uid ||
-          (u.email && l.email === u.email) ||
-          (u.email && l.emailTarget === u.email)
-      );
+      const uLogs = usageLogs.filter((l) => isLogBelongsToUser(l, u));
       const totalTokenBurned = uLogs.reduce((sum, l) => sum + getLogCost(l), 0);
 
       const menuStats = {};
       uLogs.forEach((l) => {
-        const menuName = String(l.menu || l.fitur || l.feature || 'Lainnya').toUpperCase();
+        const menuName = getLogMenuLabel(l).toUpperCase();
         menuStats[menuName] = (menuStats[menuName] || 0) + 1;
       });
 
@@ -591,7 +687,8 @@ export default function DashboardView({ userProfile, setActiveTab }) {
               <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
                 Platform automasi pelaporan <b className="text-sky-300">SDM PKH</b> (E-GenLap AI, OCR Absen, Excel Converter, SKP & Arsip Drive) —{' '}
                 <span className="text-slate-400">
-                  {liveUser.jabatanPKH || userProfile?.jabatanPKH || 'SDM PKH'} ({liveUser.jabatanASN || userProfile?.jabatanASN || 'NON-ASN'}) • {liveUser.kabupaten || userProfile?.kabupaten || 'Kab. Tapin'}
+                  {liveUser.jabatanPKH || userProfile?.jabatanPKH || 'SDM PKH'} ({liveUser.jabatanASN || userProfile?.jabatanASN || 'NON-ASN'}) •{' '}
+                  {liveUser.kabupaten || userProfile?.kabupaten || 'Kab. Tapin'}
                 </span>
               </p>
             </div>
@@ -643,17 +740,26 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                   <span>Notifikasi Pembelian Token Baru ({pendingTxList.length} Pesanan Menunggu Approval)</span>
                 </div>
                 {setActiveTab && (
-                  <button type="button" onClick={() => setActiveTab('admin')} className="text-xs font-bold text-sky-300 hover:text-white underline">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('admin')}
+                    className="text-xs font-bold text-sky-300 hover:text-white underline"
+                  >
                     Buka Panel Approval WA Admin →
                   </button>
                 )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 {pendingTxList.slice(0, 4).map((tx) => (
-                  <div key={tx.id} className="p-3 bg-slate-900/90 rounded-2xl border border-amber-500/30 flex justify-between items-center">
+                  <div
+                    key={tx.id}
+                    className="p-3 bg-slate-900/90 rounded-2xl border border-amber-500/30 flex justify-between items-center"
+                  >
                     <div>
                       <b className="text-white block">{tx.nama || 'User'}</b>
-                      <span className="text-[10px] text-slate-400">{tx.invoiceNo} • {tx.paketNama} (+{tx.token} Token)</span>
+                      <span className="text-[10px] text-slate-400">
+                        {tx.invoiceNo} • {tx.paketNama} (+{tx.token} Token)
+                      </span>
                     </div>
                     <b className="text-amber-300 font-mono text-sm">{formatRp(tx.nominal || 0)}</b>
                   </div>
@@ -736,7 +842,12 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                         <td className="p-3 text-[10px] text-slate-300">
                           <div className="flex flex-col gap-1.5 max-w-[200px]">
                             {Object.entries(userSum.menuStats).map(([menu, count]) => (
-                              <span key={menu} className={`font-semibold bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700 w-fit ${getBadgeColor(menu)}`}>
+                              <span
+                                key={menu}
+                                className={`font-semibold bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700 w-fit ${getBadgeColor(
+                                  menu
+                                )}`}
+                              >
                                 • {menu}: {count}x
                               </span>
                             ))}
@@ -744,14 +855,25 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                         </td>
                         <td className="p-3">
                           <div className="flex flex-wrap gap-1.5 max-w-[220px]">
-                            {Object.entries(userSum.rhkDist).filter(([_, count]) => count > 0).map(([rhkNum, count]) => (
-                              <span key={rhkNum} className="px-1.5 py-0.5 bg-amber-500/10 text-amber-300 border border-amber-500/30 rounded text-[9px] font-bold">
-                                RHK {rhkNum}: {count}x
-                              </span>
-                            ))}
-                            {userSum.totalRhkGen === 0 && <span className="text-slate-500 italic text-[10px]">Belum terdeteksi SKP RHK</span>}
+                            {Object.entries(userSum.rhkDist)
+                              .filter(([_, count]) => count > 0)
+                              .map(([rhkNum, count]) => (
+                                <span
+                                  key={rhkNum}
+                                  className="px-1.5 py-0.5 bg-amber-500/10 text-amber-300 border border-amber-500/30 rounded text-[9px] font-bold"
+                                >
+                                  RHK {rhkNum}: {count}x
+                                </span>
+                              ))}
+                            {userSum.totalRhkGen === 0 && (
+                              <span className="text-slate-500 italic text-[10px]">Belum terdeteksi SKP RHK</span>
+                            )}
                           </div>
-                          {userSum.totalRhkGen > 0 && <div className="mt-1.5 text-[10px] text-amber-400 font-bold border-t border-amber-500/20 pt-1 w-max">Total Generate: {userSum.totalRhkGen} RHK</div>}
+                          {userSum.totalRhkGen > 0 && (
+                            <div className="mt-1.5 text-[10px] text-amber-400 font-bold border-t border-amber-500/20 pt-1 w-max">
+                              Total Generate: {userSum.totalRhkGen} RHK
+                            </div>
+                          )}
                         </td>
                         <td className="p-3 text-center">
                           <div className="text-xl font-black text-amber-300">-{userSum.totalTokenBurned}</div>
@@ -783,9 +905,14 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                   <span className="text-sky-300">Paket Hemat (+10 Token)</span>
                   <span className="text-amber-300">{paket1Tx.length} Trx</span>
                 </div>
-                <div className="text-lg font-black text-white">{formatRp(paket1Tx.reduce((a, c) => a + (Number(c.nominal) || 0), 0))}</div>
+                <div className="text-lg font-black text-white">
+                  {formatRp(paket1Tx.reduce((a, c) => a + (Number(c.nominal) || 0), 0))}
+                </div>
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-sky-400" style={{ width: `${txSuksesList.length ? (paket1Tx.length / txSuksesList.length) * 100 : 0}%` }}></div>
+                  <div
+                    className="h-full bg-sky-400"
+                    style={{ width: `${txSuksesList.length ? (paket1Tx.length / txSuksesList.length) * 100 : 0}%` }}
+                  ></div>
                 </div>
               </div>
 
@@ -794,9 +921,14 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                   <span className="text-indigo-300">Paket Reguler (+30 Token)</span>
                   <span className="text-amber-300">{paket2Tx.length} Trx</span>
                 </div>
-                <div className="text-lg font-black text-white">{formatRp(paket2Tx.reduce((a, c) => a + (Number(c.nominal) || 0), 0))}</div>
+                <div className="text-lg font-black text-white">
+                  {formatRp(paket2Tx.reduce((a, c) => a + (Number(c.nominal) || 0), 0))}
+                </div>
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-indigo-400" style={{ width: `${txSuksesList.length ? (paket2Tx.length / txSuksesList.length) * 100 : 0}%` }}></div>
+                  <div
+                    className="h-full bg-indigo-400"
+                    style={{ width: `${txSuksesList.length ? (paket2Tx.length / txSuksesList.length) * 100 : 0}%` }}
+                  ></div>
                 </div>
               </div>
 
@@ -805,9 +937,14 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                   <span className="text-emerald-300">Paket Pro (+100 Token)</span>
                   <span className="text-amber-300">{paket3Tx.length} Trx</span>
                 </div>
-                <div className="text-lg font-black text-white">{formatRp(paket3Tx.reduce((a, c) => a + (Number(c.nominal) || 0), 0))}</div>
+                <div className="text-lg font-black text-white">
+                  {formatRp(paket3Tx.reduce((a, c) => a + (Number(c.nominal) || 0), 0))}
+                </div>
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-emerald-400" style={{ width: `${txSuksesList.length ? (paket3Tx.length / txSuksesList.length) * 100 : 0}%` }}></div>
+                  <div
+                    className="h-full bg-emerald-400"
+                    style={{ width: `${txSuksesList.length ? (paket3Tx.length / txSuksesList.length) * 100 : 0}%` }}
+                  ></div>
                 </div>
               </div>
             </div>
@@ -862,7 +999,7 @@ export default function DashboardView({ userProfile, setActiveTab }) {
               <i className="fa-solid fa-chart-simple text-amber-400"></i> Rincian Penggunaan Token Semua Fitur (Auto-Generate)
             </h4>
 
-            {myLogs.length > 0 ? (
+            {myLogsWithCalc.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
                 {generateDynamicFeatureCards()}
               </div>
@@ -888,7 +1025,9 @@ export default function DashboardView({ userProfile, setActiveTab }) {
               </div>
               <div className="p-3 bg-slate-900/80 rounded-2xl border border-sky-500/20">
                 <span className="text-[10px] text-slate-400 block font-semibold">Nomor WhatsApp</span>
-                <b className="text-emerald-300 font-mono text-sm">{liveUser.noHp || liveUser.waNumber || userProfile?.waNumber || '-'}</b>
+                <b className="text-emerald-300 font-mono text-sm">
+                  {liveUser.noHp || liveUser.waNumber || userProfile?.waNumber || '-'}
+                </b>
               </div>
               <div className="p-3 bg-slate-900/80 rounded-2xl border border-sky-500/20">
                 <span className="text-[10px] text-slate-400 block font-semibold">Jabatan SDM PKH</span>
@@ -906,53 +1045,88 @@ export default function DashboardView({ userProfile, setActiveTab }) {
           </div>
 
           <div className="glossy-blue-card p-6 rounded-3xl border border-sky-500/30 space-y-4 shadow-lg">
-            <h4 className="text-sm font-bold text-sky-300 flex items-center justify-between border-b border-sky-500/20 pb-3">
+            <h4 className="text-sm font-bold text-sky-300 flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/20 pb-3">
               <span className="flex items-center gap-2">
                 <i className="fa-solid fa-clock-rotate-left text-amber-400"></i> Riwayat Penggunaan Semua Fitur Sistem
               </span>
-              <span className="text-[10px] bg-slate-900 px-2 py-1 rounded border border-slate-700">Total Log: {myLogs.length}</span>
+              <div className="flex items-center gap-2 text-[10px]">
+                <span className="bg-amber-500/15 text-amber-300 px-2 py-1 rounded border border-amber-500/30 font-bold">
+                  Total Terpakai: -{totalTokenDigunakanUser} Token
+                </span>
+                <span className="bg-slate-900 px-2 py-1 rounded border border-slate-700">
+                  Total Log: {myLogsWithCalc.length}
+                </span>
+              </div>
             </h4>
 
             <div className="overflow-y-auto overflow-x-auto rounded-2xl border border-sky-500/20 custom-scrollbar max-h-[400px] bg-slate-900/40">
-              <table className="w-full text-left text-xs text-slate-200 min-w-[700px]">
+              <table className="w-full text-left text-xs text-slate-200 min-w-[860px]">
                 <thead className="bg-slate-950 text-sky-400 font-bold border-b-2 border-sky-500/50 sticky top-0 z-10 shadow-sm">
                   <tr>
-                    <th className="p-3 whitespace-nowrap"><i className="fa-regular fa-clock mr-1"></i> Waktu Eksekusi</th>
-                    <th className="p-3"><i className="fa-solid fa-layer-group mr-1"></i> Menu / Fitur Aplikasi</th>
-                    <th className="p-3"><i className="fa-solid fa-circle-info mr-1"></i> Detail Keterangan Aktivitas</th>
-                    <th className="p-3 text-center"><i className="fa-solid fa-traffic-light mr-1"></i> Status</th>
-                    <th className="p-3 text-center"><i className="fa-solid fa-coins mr-1"></i> Cost</th>
+                    <th className="p-3 whitespace-nowrap">
+                      <i className="fa-regular fa-clock mr-1"></i> Waktu Eksekusi
+                    </th>
+                    <th className="p-3">
+                      <i className="fa-solid fa-layer-group mr-1"></i> Menu / Fitur Dipakai
+                    </th>
+                    <th className="p-3">
+                      <i className="fa-solid fa-circle-info mr-1"></i> Detail Keterangan Aktivitas
+                    </th>
+                    <th className="p-3 text-right whitespace-nowrap">Saldo Awal</th>
+                    <th className="p-3 text-center whitespace-nowrap">
+                      <i className="fa-solid fa-coins mr-1"></i> Pengurangan
+                    </th>
+                    <th className="p-3 text-right whitespace-nowrap">Saldo Akhir</th>
+                    <th className="p-3 text-center">
+                      <i className="fa-solid fa-traffic-light mr-1"></i> Status
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
-                  {myLogs.length > 0 ? (
-                    myLogs.map((log) => (
+                  {myLogsWithCalc.length > 0 ? (
+                    myLogsWithCalc.map((log) => (
                       <tr key={`${log._source || 'log'}_${log.id}`} className="hover:bg-sky-500/10 transition-colors">
                         <td className="p-3 text-[10px] text-slate-400 font-mono whitespace-nowrap">
                           {new Date(log.timestamp || log.tanggal || Date.now()).toLocaleString('id-ID')}
                         </td>
-                        <td className="p-3 font-bold text-sky-300 text-[10px] uppercase whitespace-nowrap">{log.menu || log.fitur || 'Fitur Sistem'}</td>
-                        <td className="p-3 text-[10px] text-slate-300 max-w-[250px] truncate hover:whitespace-normal transition-all" title={log.keterangan || log.title}>
+                        <td className="p-3 font-bold text-sky-300 text-[10px] uppercase whitespace-nowrap">
+                          {log._calc.menu}
+                        </td>
+                        <td
+                          className="p-3 text-[10px] text-slate-300 max-w-[240px] truncate hover:whitespace-normal transition-all"
+                          title={log.keterangan || log.title}
+                        >
                           {log.keterangan || log.title || 'Eksekusi Sukses'}
                         </td>
-                        <td className="p-3 text-center">
-                          <span className={`px-2 py-1 rounded shadow-sm text-[9px] font-black tracking-wide border ${
-                            (log.status || '').toLowerCase().includes('berhasil') || (log.status || '').toLowerCase().includes('sukses') || (log.status || '').toLowerCase().includes('success') || !log.status
-                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                              : 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                          }`}>
-                            {(log.status || 'BERHASIL').toUpperCase()}
-                          </span>
+                        <td className="p-3 text-right font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                          {log._calc.before !== null ? log._calc.before : '-'}
+                        </td>
+                        <td className="p-3 text-center whitespace-nowrap">
+                          <div className="text-xs font-black text-amber-300">-{log._calc.cost}</div>
+                          <div className="text-[8px] text-slate-500 font-bold">TOKEN</div>
+                        </td>
+                        <td className="p-3 text-right font-mono text-[11px] font-bold text-emerald-300 whitespace-nowrap">
+                          {log._calc.after !== null ? log._calc.after : '-'}
                         </td>
                         <td className="p-3 text-center">
-                          <div className="text-xs font-black text-amber-300">-{getLogCost(log)}</div>
-                          <div className="text-[8px] text-slate-500 font-bold">TOKEN</div>
+                          <span
+                            className={`px-2 py-1 rounded shadow-sm text-[9px] font-black tracking-wide border ${
+                              (log.status || '').toLowerCase().includes('berhasil') ||
+                              (log.status || '').toLowerCase().includes('sukses') ||
+                              (log.status || '').toLowerCase().includes('success') ||
+                              !log.status
+                                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                                : 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+                            }`}
+                          >
+                            {(log.status || 'BERHASIL').toUpperCase()}
+                          </span>
                         </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="5" className="p-10 text-center text-slate-500 font-medium">
+                      <td colSpan="7" className="p-10 text-center text-slate-500 font-medium">
                         <i className="fa-solid fa-ghost text-3xl mb-2 opacity-50 block"></i>
                         Belum ada riwayat penggunaan fitur.
                       </td>
@@ -969,7 +1143,8 @@ export default function DashboardView({ userProfile, setActiveTab }) {
       <div className="relative z-10 glossy-blue-card p-6 rounded-3xl border border-sky-500/30 space-y-4 shadow-md">
         <div className="flex justify-between items-center border-b border-sky-500/20 pb-3">
           <h4 className="text-sm font-bold text-sky-300 flex items-center gap-2">
-            <i className="fa-solid fa-receipt text-amber-400"></i> Riwayat Pembelian Token {isAdmin ? 'Semua User' : 'Anda'} ({isAdmin ? allTxList.length : myTxList.length})
+            <i className="fa-solid fa-receipt text-amber-400"></i> Riwayat Pembelian Token {isAdmin ? 'Semua User' : 'Anda'} (
+            {isAdmin ? allTxList.length : myTxList.length})
           </h4>
         </div>
 
@@ -992,22 +1167,36 @@ export default function DashboardView({ userProfile, setActiveTab }) {
                   <tr key={tx.id} className="hover:bg-sky-500/5 transition-colors">
                     <td className="p-3 font-mono font-bold text-amber-300">{tx.invoiceNo}</td>
                     <td className="p-3 text-[11px] text-slate-400">{new Date(tx.tanggal).toLocaleString('id-ID')}</td>
-                    {isAdmin && <td className="p-3 font-bold text-slate-200">{tx.nama}<br /><span className="text-[10px] text-slate-400">{tx.email}</span></td>}
-                    <td className="p-3 font-bold text-sky-300">{tx.paketNama} <span className="text-emerald-400">(+{tx.token})</span></td>
+                    {isAdmin && (
+                      <td className="p-3 font-bold text-slate-200">
+                        {tx.nama}
+                        <br />
+                        <span className="text-[10px] text-slate-400">{tx.email}</span>
+                      </td>
+                    )}
+                    <td className="p-3 font-bold text-sky-300">
+                      {tx.paketNama} <span className="text-emerald-400">(+{tx.token})</span>
+                    </td>
                     <td className="p-3 font-bold text-emerald-300">{formatRp(tx.nominal || 0)}</td>
                     <td className="p-3 text-center">
-                      <span className={`px-2.5 py-1 rounded-md font-bold text-[9px] border shadow-sm ${
-                        tx.status === 'Sukses' || tx.status === 'Disetujui'
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                          : tx.status === 'Ditolak'
-                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                      }`}>
+                      <span
+                        className={`px-2.5 py-1 rounded-md font-bold text-[9px] border shadow-sm ${
+                          tx.status === 'Sukses' || tx.status === 'Disetujui'
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : tx.status === 'Ditolak'
+                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        }`}
+                      >
                         {tx.status}
                       </span>
                     </td>
                     <td className="p-3 text-right">
-                      <button type="button" onClick={() => handleDownloadNota(tx)} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-white border border-slate-600 hover:border-sky-500/50 rounded-lg font-bold text-[10px] transition-all whitespace-nowrap shadow-sm active:scale-95">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadNota(tx)}
+                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-white border border-slate-600 hover:border-sky-500/50 rounded-lg font-bold text-[10px] transition-all whitespace-nowrap shadow-sm active:scale-95"
+                      >
                         <i className="fa-solid fa-file-invoice mr-1"></i> Nota Digital
                       </button>
                     </td>
@@ -1027,7 +1216,8 @@ export default function DashboardView({ userProfile, setActiveTab }) {
 
       {/* FOOTER IDENTITAS APLIKASI */}
       <div className="relative z-10 text-center text-[11px] text-slate-400 pt-1">
-        <span className="font-bold text-sky-300">E-GENLAP V-8</span> • Juni 2026 • By <span className="font-bold text-amber-300">Zen SYC</span> — Hemat Waktu • Akurat • Cepat • Terpercaya
+        <span className="font-bold text-sky-300">E-GENLAP V-8</span> • Juni 2026 • By{' '}
+        <span className="font-bold text-amber-300">Zen SYC</span> — Hemat Waktu • Akurat • Cepat • Terpercaya
       </div>
     </div>
   );
