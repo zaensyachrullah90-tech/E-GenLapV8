@@ -166,9 +166,9 @@ const SettingsView = safeLazy('./modules/settings/settingsView', 'Pengaturan', [
 const BuyTokenView = safeLazy('./modules/token/tokenView', 'Beli Token', ['tokenview', 'buytoken', 'token']);
 const AdminView = safeLazy('./modules/admin/adminView', 'Super Admin', ['adminview', 'superadmin', 'admin']);
 const AbsenOcrView = safeLazy('./modules/absen-ocr/absenOcrView', 'Generate Absen E-SDM', ['absenocr', 'ocr']);
-const AbsenExcelView = safeLazy('./modules/absen-excel/absenExcelView', 'Generate ABsen Manual', ['absenexcel', 'excelconverter']);
+const AbsenExcelView = safeLazy('./modules/absen-excel/absenExcelView', 'Generate Absen Manual', ['absenexcel', 'excelconverter']);
 const DriveUploaderView = safeLazy('./modules/drive/driveUploaderView', 'Upload Laporan Harian', ['driveuploader', 'arsipdrive']);
-const SkpDriveUploaderView = safeLazy('./modules/drive/SkpDriveUploaderView', 'Upload laporan tahunan', ['skpdriveuploader', 'skpdrive']);
+const SkpDriveUploaderView = safeLazy('./modules/drive/SkpDriveUploaderView', 'Upload Laporan Tahunan', ['skpdriveuploader', 'skpdrive']);
 const FasdikView = safeLazy('./modules/fasdik/FasdikView', 'Form Fasdik Excel', ['form fasdik', 'fasdik']);
 const AbsenP2K2View = safeLazy('./modules/absen-p2k2/AbsenP2K2View', 'Absen P2K2 (AI)', ['absenp2k2', 'p2k2']);
 
@@ -601,22 +601,77 @@ export default function App() {
     'skp-drive'
   ];
 
-  // Fresh modern icon set (FA6 Free + Brand)
+  // Ikon Font Awesome 6 Free & Brand (100% tampil) + deskripsi singkat padat
   const menuList = [
-    { id: 'dashboard', label: 'Beranda', icon: 'fa-compass' },
-    { id: 'egenlap', label: 'E-GenLap AI & SKP', icon: 'fa-wand-magic-sparkles' },
-    { id: 'absen-ocr', label: 'OCR Absen (Foto)', icon: 'fa-aperture' },
-    { id: 'absen-excel', label: 'Excel Converter', icon: 'fa-table' },
-    { id: 'fasdik', label: 'Form Fasdik Excel', icon: 'fa-file-lines' },
-    { id: 'absen-p2k2', label: 'Absen P2K2 (AI)', icon: 'fa-user-check' },
-    { id: 'drive-uploader', label: 'Arsip G-Drive', icon: 'fa-brands fa-google-drive' },
-    { id: 'skp-drive', label: 'SKP Drive (Folder/ZIP)', icon: 'fa-boxes-stacked' },
-    { id: 'token', label: 'Beli Token', icon: 'fa-gem' },
-    { id: 'settings', label: 'Pengaturan', icon: 'fa-sliders' }
+    {
+      id: 'dashboard',
+      label: 'Beranda',
+      desc: 'Ringkasan akun & akses cepat',
+      icon: 'fa-compass'
+    },
+    {
+      id: 'egenlap',
+      label: 'E-GenLap AI & SKP',
+      desc: 'Laporan RHK otomatis oleh AI',
+      icon: 'fa-wand-magic-sparkles'
+    },
+    {
+      id: 'absen-ocr',
+      label: 'OCR Absen (Foto)',
+      desc: 'Excel absen e-absensi ke e-SDM',
+      icon: 'fa-expand'
+    },
+    {
+      id: 'absen-excel',
+      label: 'Excel Converter',
+      desc: 'Absen manual + jam & TTD otomatis',
+      icon: 'fa-table-cells'
+    },
+    {
+      id: 'fasdik',
+      label: 'Form Fasdik Excel',
+      desc: 'Pisah form fasdik per bulan',
+      icon: 'fa-file-excel'
+    },
+    {
+      id: 'absen-p2k2',
+      label: 'Absen P2K2 (AI)',
+      desc: 'Absen dari foto screenshot nama',
+      icon: 'fa-users-viewfinder'
+    },
+    {
+      id: 'drive-uploader',
+      label: 'Arsip G-Drive',
+      desc: 'Upload laporan RHK ke Drive',
+      icon: 'fa-brands fa-google-drive'
+    },
+    {
+      id: 'skp-drive',
+      label: 'SKP Drive (Folder/ZIP)',
+      desc: 'Upload SKP tahunan 1x klik',
+      icon: 'fa-folder-tree'
+    },
+    {
+      id: 'token',
+      label: 'Beli Token',
+      desc: 'Top-up saldo token layanan AI',
+      icon: 'fa-gem'
+    },
+    {
+      id: 'settings',
+      label: 'Pengaturan',
+      desc: 'Profil, NIP & konfigurasi akun',
+      icon: 'fa-sliders'
+    }
   ];
 
   if (isSuperAdmin) {
-    menuList.push({ id: 'admin', label: 'Super Admin', icon: 'fa-shield-halved' });
+    menuList.push({
+      id: 'admin',
+      label: 'Super Admin',
+      desc: 'Kelola user, tarif & audit token',
+      icon: 'fa-shield-halved'
+    });
   }
 
   const loadingConfig =
@@ -723,18 +778,18 @@ export default function App() {
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full justify-between">
       <div>
-        {/* Brand Header Simetris dengan Topbar (h-16) */}
-        <div className="h-16 flex items-center justify-between gap-3 px-2 mb-5 border-b border-sky-300/15">
+        {/* Brand Header */}
+        <div className="h-[72px] flex items-center justify-between gap-3 px-2 mb-5 border-b border-sky-300/15">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="relative h-11 w-11 rounded-2xl bg-gradient-to-br from-cyan-300 via-sky-400 to-blue-700 flex items-center justify-center shadow-[0_10px_28px_rgba(14,165,233,0.45),inset_0_1px_1px_rgba(255,255,255,0.75)] border border-white/35 shrink-0">
-              <i className="fa-solid fa-bolt-lightning text-slate-950 text-lg"></i>
+            <div className="relative h-12 w-12 rounded-2xl bg-gradient-to-br from-cyan-300 via-sky-400 to-blue-700 flex items-center justify-center shadow-[0_12px_30px_rgba(14,165,233,0.48),inset_0_1px_1px_rgba(255,255,255,0.8)] border border-white/40 shrink-0">
+              <i className="fa-solid fa-bolt-lightning text-slate-950 text-xl"></i>
               <span className="pointer-events-none absolute inset-x-1 top-0.5 h-1/2 rounded-t-xl bg-gradient-to-b from-white/45 to-transparent" />
             </div>
             <div className="min-w-0">
               <h1 className="text-lg font-black tracking-tight bg-gradient-to-r from-white via-sky-100 to-cyan-300 bg-clip-text text-transparent truncate">
                 E-GenLap Suite
               </h1>
-              <p className="text-[9.5px] text-sky-300/90 font-bold tracking-[0.2em] uppercase">
+              <p className="text-[10px] text-sky-300/90 font-bold tracking-[0.2em] uppercase">
                 Glossy Techno UI
               </p>
             </div>
@@ -749,8 +804,8 @@ export default function App() {
           </button>
         </div>
 
-        {/* Navigation List */}
-        <nav className="space-y-1.5 px-0.5">
+        {/* Navigation List dengan Ikon Besar & Deskripsi Singkat */}
+        <nav className="space-y-2 px-0.5">
           {menuList.map((m) => {
             const iconClass = String(m.icon || '').startsWith('fa-brands ')
               ? m.icon
@@ -762,27 +817,40 @@ export default function App() {
               <button
                 key={m.id}
                 onClick={() => handleSelectTab(m.id)}
-                className={`group w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl font-bold text-[13.5px] transition-all duration-300 relative overflow-hidden ${
+                className={`group w-full flex items-center gap-3.5 px-3 py-2.5 rounded-2xl transition-all duration-300 relative overflow-hidden ${
                   isActive
-                    ? 'bg-gradient-to-r from-sky-400/28 via-cyan-500/18 to-blue-600/25 text-white border border-sky-300/55 shadow-[0_10px_26px_rgba(14,165,233,0.24),inset_0_1px_0_rgba(255,255,255,0.28)]'
-                    : 'text-slate-400 hover:text-white hover:bg-sky-400/[0.07] border border-transparent hover:border-sky-300/20'
+                    ? 'bg-gradient-to-r from-sky-400/28 via-cyan-500/18 to-blue-600/25 text-white border border-sky-300/60 shadow-[0_12px_28px_rgba(14,165,233,0.28),inset_0_1px_0_rgba(255,255,255,0.3)]'
+                    : 'text-slate-300 hover:text-white hover:bg-sky-400/[0.08] border border-transparent hover:border-sky-300/25'
                 }`}
               >
                 {isActive && (
-                  <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-cyan-300 shadow-[0_0_12px_#67e8f9]" />
+                  <span className="absolute left-0 top-1/2 -translate-y-1/2 h-8 w-1.5 rounded-r-full bg-cyan-300 shadow-[0_0_14px_#67e8f9]" />
                 )}
                 <span
-                  className={`relative h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
+                  className={`relative h-10 w-10 rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
                     isActive
-                      ? 'bg-gradient-to-br from-cyan-300 via-sky-400 to-blue-600 text-slate-950 shadow-[0_4px_14px_rgba(56,189,248,0.5)]'
-                      : 'bg-[#0b192e]/90 border border-sky-400/15 text-sky-300/80 group-hover:text-cyan-200 group-hover:border-sky-300/40'
+                      ? 'bg-gradient-to-br from-cyan-300 via-sky-400 to-blue-600 text-slate-950 shadow-[0_6px_18px_rgba(56,189,248,0.55),inset_0_1px_1px_rgba(255,255,255,0.65)] scale-[1.03]'
+                      : 'bg-[#0b1c34]/95 border border-sky-400/25 text-sky-300 group-hover:text-cyan-200 group-hover:border-sky-300/50 group-hover:scale-[1.04]'
                   }`}
                 >
-                  <i className={`${iconClass} text-xs`}></i>
+                  <i className={`${iconClass} text-[15px]`}></i>
                 </span>
-                <span className="truncate flex-1 text-left tracking-wide">{m.label}</span>
+                <div className="min-w-0 flex-1 text-left">
+                  <div className="text-[13.5px] font-bold tracking-wide truncate leading-tight">
+                    {m.label}
+                  </div>
+                  {m.desc && (
+                    <div
+                      className={`text-[10.5px] truncate leading-tight mt-0.5 ${
+                        isActive ? 'text-sky-100/85' : 'text-slate-400 group-hover:text-slate-300'
+                      }`}
+                    >
+                      {m.desc}
+                    </div>
+                  )}
+                </div>
                 {isLocked && (
-                  <i className="fa-solid fa-lock text-[10px] text-rose-400 ml-auto opacity-85"></i>
+                  <i className="fa-solid fa-lock text-xs text-rose-400 ml-1 shrink-0 opacity-90"></i>
                 )}
               </button>
             );
@@ -820,7 +888,6 @@ export default function App() {
 
   return (
     <div className="flex flex-col md:flex-row h-dvh w-full overflow-hidden bg-[#030812] text-slate-100 font-sans relative selection:bg-cyan-400/30">
-      {/* Futuristic Glossy Toast Keyframes & Scrollbar */}
       <style>{`
         @keyframes toastFuturisticIn {
           0% { opacity: 0; transform: translate3d(28px, -10px, 0) scale(0.94); filter: blur(6px); }
@@ -848,12 +915,12 @@ export default function App() {
         .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.42); }
       `}</style>
 
-      {/* Midnight Blue Ambient Glows & Subtle Techno Grid */}
+      {/* Midnight Blue Ambient Glows */}
       <div className="fixed -top-40 -left-32 w-[520px] h-[520px] bg-sky-500/15 rounded-full blur-[145px] pointer-events-none" />
       <div className="fixed top-1/3 -right-40 w-[480px] h-[480px] bg-cyan-400/12 rounded-full blur-[145px] pointer-events-none" />
       <div className="fixed -bottom-44 left-1/3 w-[540px] h-[540px] bg-blue-700/15 rounded-full blur-[160px] pointer-events-none" />
 
-      {/* Toast Glossy Futuristik Simetris */}
+      {/* Toast Glossy Futuristik */}
       {toast && (
         <div
           key={toast.id}
@@ -966,7 +1033,7 @@ export default function App() {
       )}
 
       {/* Sidebar Desktop */}
-      <aside className="hidden md:flex flex-col w-72 bg-gradient-to-b from-[#081528]/90 via-[#061020]/92 to-[#040a14]/96 backdrop-blur-2xl border-r border-sky-400/20 px-4 pb-4 shrink-0 overflow-y-auto custom-scrollbar relative z-20 shadow-[12px_0_40px_rgba(2,132,199,0.14)]">
+      <aside className="hidden md:flex flex-col w-80 bg-gradient-to-b from-[#081528]/90 via-[#061020]/92 to-[#040a14]/96 backdrop-blur-2xl border-r border-sky-400/20 px-4 pb-4 shrink-0 overflow-y-auto custom-scrollbar relative z-20 shadow-[12px_0_40px_rgba(2,132,199,0.14)]">
         {renderSidebarContent()}
       </aside>
 
@@ -977,7 +1044,7 @@ export default function App() {
             className="fixed inset-0 bg-[#020711]/80 backdrop-blur-md"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex flex-col w-[285px] max-w-[85vw] h-full bg-gradient-to-b from-[#081528]/96 to-[#040a14]/98 backdrop-blur-2xl border-r border-sky-400/30 px-4 pb-4 overflow-y-auto custom-scrollbar shadow-2xl">
+          <aside className="relative z-10 flex flex-col w-[300px] max-w-[86vw] h-full bg-gradient-to-b from-[#081528]/96 to-[#040a14]/98 backdrop-blur-2xl border-r border-sky-400/30 px-4 pb-4 overflow-y-auto custom-scrollbar shadow-2xl">
             {renderSidebarContent()}
           </aside>
         </div>
@@ -985,8 +1052,8 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col h-full overflow-hidden relative z-10 min-w-0">
-        {/* Topbar Header Simetris (h-16) */}
-        <header className="h-16 bg-[#061121]/85 backdrop-blur-2xl border-b border-sky-400/20 px-4 md:px-6 flex items-center justify-between shrink-0 gap-3 shadow-[0_8px_30px_rgba(2,132,199,0.12),inset_0_1px_0_rgba(255,255,255,0.08)]">
+        {/* Topbar Header */}
+        <header className="h-[72px] bg-[#061121]/85 backdrop-blur-2xl border-b border-sky-400/20 px-4 md:px-6 flex items-center justify-between shrink-0 gap-3 shadow-[0_8px_30px_rgba(2,132,199,0.12),inset_0_1px_0_rgba(255,255,255,0.08)]">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -996,13 +1063,20 @@ export default function App() {
             >
               <i className="fa-solid fa-bars-staggered text-sm"></i>
             </button>
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-sky-400/20 to-blue-600/20 border border-sky-300/35 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
-                <i className={`${activeMenuIconClass} text-cyan-300 text-sm`}></i>
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="h-11 w-11 rounded-xl bg-gradient-to-br from-sky-400/25 to-blue-600/25 border border-sky-300/40 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+                <i className={`${activeMenuIconClass} text-cyan-300 text-base`}></i>
               </span>
-              <h2 className="text-sm sm:text-base md:text-lg font-extrabold text-white tracking-wide truncate">
-                {activeMenuObj?.label || 'E-GenLap Suite'}
-              </h2>
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base md:text-lg font-extrabold text-white tracking-wide truncate leading-tight">
+                  {activeMenuObj?.label || 'E-GenLap Suite'}
+                </h2>
+                {activeMenuObj?.desc && (
+                  <p className="text-[11px] text-sky-200/75 truncate leading-tight mt-0.5 hidden sm:block">
+                    {activeMenuObj.desc}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1047,7 +1121,7 @@ export default function App() {
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <i className={`${iconClass} text-sm mb-0.5`}></i>
+                <i className={`${iconClass} text-base mb-0.5`}></i>
                 <span className="truncate max-w-[64px]">{m.label.split(' ')[0]}</span>
               </button>
             );
@@ -1057,7 +1131,7 @@ export default function App() {
             onClick={() => setMobileMenuOpen(true)}
             className="flex flex-col items-center justify-center px-3 py-1.5 rounded-xl text-[10px] font-bold text-amber-300 hover:bg-amber-400/10 transition-all"
           >
-            <i className="fa-solid fa-layer-group text-sm mb-0.5"></i>
+            <i className="fa-solid fa-layer-group text-base mb-0.5"></i>
             <span>Semua</span>
           </button>
         </nav>
