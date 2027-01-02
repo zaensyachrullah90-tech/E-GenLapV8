@@ -116,7 +116,7 @@ export default function AbsenExcelView({
 
     let unsubRiwayat = () => {};
     if (activeUid) {
-      const riwayatRef = ref(db, `riwayat_excel/${activeUid}`);
+      const riwayatRef = ref(db, `riwayat_ocr/${activeUid}`);
       unsubRiwayat = onValue(
         riwayatRef,
         (snapshot) => {
@@ -279,56 +279,53 @@ export default function AbsenExcelView({
   };
 
   const recordTransactionAndDeduct = async (jenisEksport, fileName, totalCost) => {
-    if (!activeUid) return;
-    const historyKey = push(ref(db, 'riwayat_excel')).key;
+    const { getAuth } = await import('firebase/auth');
+    const authUid = db?.app ? getAuth(db.app).currentUser?.uid : '';
+    const targetUid = authUid || activeUid;
+    if (!targetUid) {
+      throw new Error('Sesi login tidak ditemukan (UID kosong).');
+    }
+
+    const historyPath = `riwayat_ocr/${targetUid}`;
+    const historyKey = push(ref(db, historyPath)).key;
     const extraNote = !isAdmin && hasAnySignatureUploaded ? ` + Paraf/TTD (+${signatureTokenCost})` : '';
 
+    let newTokenBalance = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
+
     if (!isAdmin) {
-      const snap = await get(ref(db, `users/${activeUid}`));
-      let freshToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
+      const snap = await get(ref(db, `users/${targetUid}`));
       if (snap.exists()) {
         const userData = snap.val();
-        freshToken =
+        newTokenBalance =
           parseInt(userData.token !== undefined ? userData.token : userData.tokens || 0, 10) || 0;
       }
 
-      if (freshToken < totalCost) {
-        throw new Error(`Token tidak cukup (${freshToken}/${totalCost}).`);
+      if (newTokenBalance < totalCost) {
+        throw new Error(`Token tidak cukup (${newTokenBalance}/${totalCost}).`);
       }
 
-      const newTokenBalance = Math.max(0, freshToken - totalCost);
+      newTokenBalance = Math.max(0, newTokenBalance - totalCost);
 
-      await update(ref(db, `users/${activeUid}`), {
+      await update(ref(db, `users/${targetUid}`), {
         token: newTokenBalance,
         tokens: newTokenBalance
       });
-
-      await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
-        tanggal: serverTimestamp(),
-        jumlahFile: parsedRecords.length || 1,
-        tokenTerpotong: totalCost,
-        tipe: `Converter Absen (${jenisEksport})${extraNote}`,
-        sisaToken: newTokenBalance,
-        namaFile: fileName,
-        bulan: meta.bulanTahun,
-        status: 'Sukses'
-      });
-    } else {
-      await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
-        tanggal: serverTimestamp(),
-        jumlahFile: parsedRecords.length || 1,
-        tokenTerpotong: 0,
-        tipe: `Converter Absen (${jenisEksport})`,
-        sisaToken: parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0,
-        namaFile: fileName,
-        bulan: meta.bulanTahun,
-        status: 'Sukses (Admin)'
-      });
     }
+
+    await update(ref(db, `${historyPath}/${historyKey}`), {
+      tanggal: serverTimestamp(),
+      jumlahFile: parsedRecords.length || 1,
+      tokenTerpotong: isAdmin ? 0 : totalCost,
+      tipe: `Converter Absen (${jenisEksport})${extraNote}`,
+      sisaToken: newTokenBalance,
+      namaFile: fileName,
+      bulan: meta.bulanTahun,
+      status: isAdmin ? 'Sukses (Admin)' : 'Sukses'
+    });
 
     try {
       await push(ref(db, 'usage_logs'), {
-        userUid: activeUid,
+        userUid: targetUid,
         nama: userProfile?.nama || 'User',
         email: userProfile?.email || '',
         menu: 'Converter Absen (PDF/Excel)',
