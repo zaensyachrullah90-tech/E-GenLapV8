@@ -63,20 +63,52 @@ export function getEffectiveWorkdayBlocks(bulanTahun = '') {
   const monthIndex =
     MONTH_NAMES.indexOf(monthName) !== -1 ? MONTH_NAMES.indexOf(monthName) : new Date().getMonth();
 
-  const effectiveDays = [];
-  const date = new Date(year, monthIndex, 1);
-  while (date.getMonth() === monthIndex) {
-    const dayOfWeek = date.getDay();
-    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
-      effectiveDays.push(date.getDate());
-    }
-    date.setDate(date.getDate() + 1);
+  const firstOfMonth = new Date(year, monthIndex, 1);
+  const lastOfMonth = new Date(year, monthIndex + 1, 0);
+
+  // Cari hari Senin pada minggu pertama yang memuat tanggal 1 (jika tgl 1 Sabtu/Minggu, geser ke Senin berikutnya)
+  const start = new Date(firstOfMonth);
+  const firstDow = start.getDay(); // 0=Minggu, 1=Senin, ..., 6=Sabtu
+  if (firstDow === 6) {
+    start.setDate(start.getDate() + 2);
+  } else if (firstDow === 0) {
+    start.setDate(start.getDate() + 1);
+  } else {
+    start.setDate(start.getDate() - (firstDow - 1));
+  }
+
+  // Cari hari Jumat pada minggu terakhir yang memuat hari kerja terakhir bulan berjalan
+  const end = new Date(lastOfMonth);
+  const lastDow = end.getDay();
+  if (lastDow === 6) {
+    end.setDate(end.getDate() - 1);
+  } else if (lastDow === 0) {
+    end.setDate(end.getDate() - 2);
+  } else {
+    end.setDate(end.getDate() + (5 - lastDow));
   }
 
   const blocks = [];
-  for (let i = 0; i < effectiveDays.length; i += 5) {
-    blocks.push(effectiveDays.slice(i, i + 5));
+  const cursor = new Date(start);
+  while (cursor <= end) {
+    const week = [];
+    for (let i = 0; i < 5; i++) {
+      const d = new Date(cursor);
+      const isOutsideMonth = d.getMonth() !== monthIndex || d.getFullYear() !== year;
+      week.push({
+        day: d.getDate(),
+        monthIndex: d.getMonth(),
+        year: d.getFullYear(),
+        label: `${d.getDate()} ${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`,
+        isOutsideMonth
+      });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    blocks.push(week);
+    // Lewati Sabtu & Minggu
+    cursor.setDate(cursor.getDate() + 2);
   }
+
   return blocks;
 }
 
@@ -197,7 +229,7 @@ export function buildKemensosExcelWorkbook({
 
   const totalCols = 18;
 
-  blocks.forEach((blockDays) => {
+  blocks.forEach((blockDays, blockIdx) => {
     aoa.push([
       {
         v: 'ABSENSI PPPK - PROGRAM KELUARGA HARAPAN - KEMENTERIAN SOSIAL',
@@ -212,7 +244,7 @@ export function buildKemensosExcelWorkbook({
     ]);
     aoa.push([
       {
-        v: `BULAN ${(meta.bulanTahun || '').toUpperCase()}`,
+        v: `BULAN ${(meta.bulanTahun || '').toUpperCase()} — MINGGU KE-${blockIdx + 1}`,
         s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' } }
       }
     ]);
@@ -239,17 +271,57 @@ export function buildKemensosExcelWorkbook({
     merges.push({ s: { r: currentRow, c: 2 }, e: { r: currentRow + 1, c: 2 } });
 
     let colIndex = 3;
-    blockDays.forEach((day) => {
-      header1.push({
-        v: `Tanggal : ${day} ${meta.bulanTahun}`,
-        s: { font: { bold: true, sz: 11 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } }
-      });
-      header1.push({ v: '', s: { border: BORDER_ALL_THIN } });
-      header1.push({ v: '', s: { border: BORDER_ALL_THIN } });
+    blockDays.forEach((dayInfo) => {
+      const isOutside = typeof dayInfo === 'object' && dayInfo !== null && dayInfo.isOutsideMonth;
+      const dayLabel =
+        typeof dayInfo === 'object' && dayInfo !== null
+          ? dayInfo.label
+          : `${dayInfo} ${meta.bulanTahun}`;
 
-      header2.push({ v: 'Masuk', s: { font: { bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } });
-      header2.push({ v: 'Pulang', s: { font: { bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } });
-      header2.push({ v: 'Paraf', s: { font: { bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } });
+      const headerFill = isOutside
+        ? { fgColor: { rgb: 'FFDC2626' } }
+        : { fgColor: { rgb: 'FFF3F4F6' } };
+      const headerFontColor = isOutside ? { rgb: 'FFFFFFFF' } : { rgb: 'FF000000' };
+
+      header1.push({
+        v: `Tanggal : ${dayLabel}`,
+        s: {
+          font: { bold: true, sz: 11, color: headerFontColor },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDER_ALL_THIN,
+          fill: headerFill
+        }
+      });
+      header1.push({ v: '', s: { border: BORDER_ALL_THIN, fill: headerFill } });
+      header1.push({ v: '', s: { border: BORDER_ALL_THIN, fill: headerFill } });
+
+      header2.push({
+        v: 'Masuk',
+        s: {
+          font: { bold: true, sz: 10, color: headerFontColor },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDER_ALL_THIN,
+          fill: headerFill
+        }
+      });
+      header2.push({
+        v: 'Pulang',
+        s: {
+          font: { bold: true, sz: 10, color: headerFontColor },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDER_ALL_THIN,
+          fill: headerFill
+        }
+      });
+      header2.push({
+        v: 'Paraf',
+        s: {
+          font: { bold: true, sz: 10, color: headerFontColor },
+          alignment: { horizontal: 'center', vertical: 'center' },
+          border: BORDER_ALL_THIN,
+          fill: headerFill
+        }
+      });
 
       merges.push({ s: { r: currentRow, c: colIndex }, e: { r: currentRow, c: colIndex + 2 } });
       colIndex += 3;
@@ -274,8 +346,24 @@ export function buildKemensosExcelWorkbook({
         { v: rec.nip || '-', s: { font: { bold: true, sz: 10 }, alignment: { vertical: 'center' }, border: BORDER_ALL_THIN } }
       ];
 
-      blockDays.forEach((day) => {
-        const att = rec.attendance?.[day];
+      blockDays.forEach((dayInfo) => {
+        const isOutside = typeof dayInfo === 'object' && dayInfo !== null && dayInfo.isOutsideMonth;
+        const dayNum = typeof dayInfo === 'object' && dayInfo !== null ? dayInfo.day : dayInfo;
+
+        if (isOutside) {
+          const redEmptyStyle = {
+            fill: { fgColor: { rgb: 'FFDC2626' } },
+            font: { color: { rgb: 'FFFFFFFF' }, bold: true, sz: 10 },
+            alignment: { horizontal: 'center', vertical: 'center' },
+            border: BORDER_ALL_THIN
+          };
+          row.push({ v: '', s: redEmptyStyle });
+          row.push({ v: '', s: redEmptyStyle });
+          row.push({ v: '', s: redEmptyStyle });
+          return;
+        }
+
+        const att = rec.attendance?.[dayNum];
         const isMissing = !att || (!att.masuk && !att.pulang);
         const cellStyle = isMissing
           ? { fill: { fgColor: { rgb: 'FFDC2626' } }, font: { color: { rgb: 'FFFFFFFF' }, bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN }
