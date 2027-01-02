@@ -115,6 +115,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
   const [isResettingDrive, setIsResettingDrive] = useState(false);
   const [isDedupingDrive, setIsDedupingDrive] = useState(false);
   const [editingHistoryItem, setEditingHistoryItem] = useState(null);
+  const [inlineRenameIdx, setInlineRenameIdx] = useState(null);
+  const [inlineRenameValue, setInlineRenameValue] = useState('');
 
   const [resumeCheckpoint, setResumeCheckpoint] = useState(null);
   const isUploadingRef = useRef(false);
@@ -140,6 +142,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     currentFile: '', phase: ''
   });
 
+  // Toast 3D Digital Modern (mendukung aksi konfirmasi langsung tanpa browser alert/confirm)
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
 
@@ -149,15 +152,26 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
   }, [setIsLoading]);
 
   const showToast = useCallback((type, title, message, options = {}) => {
-    const duration = options.duration || 7000;
+    const duration = options.sticky ? 0 : (options.duration || 6500);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     const id = Date.now() + Math.random();
     setToast({
-      id, type, title, message, duration,
+      id,
+      type,
+      title,
+      message,
+      duration,
+      sticky: Boolean(options.sticky),
       actionLabel: options.actionLabel || '',
-      actionTab: options.actionTab || ''
+      actionTab: options.actionTab || '',
+      confirmLabel: options.confirmLabel || '',
+      cancelLabel: options.cancelLabel || 'Batal',
+      onConfirm: options.onConfirm || null,
+      onCancel: options.onCancel || null
     });
-    toastTimerRef.current = setTimeout(() => setToast(null), duration);
+    if (duration > 0) {
+      toastTimerRef.current = setTimeout(() => setToast(null), duration);
+    }
   }, []);
 
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
@@ -202,7 +216,6 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     return digits.length === 4 ? digits : currentYear;
   }, [tahunSkp, currentYear]);
 
-  // Deteksi duplikat exact di Drive: nama file sama persis (trim + lowercase) DAN ukuran file sama persis
   const driveDuplicateAnalysis = useMemo(() => {
     const groups = new Map();
     driveContents.files.forEach((f) => {
@@ -555,7 +568,6 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       const scannedUrl = res.scannedFolderUrl || `https://drive.google.com/drive/folders/${rootId}`;
       const scannedName = res.scannedFolderName || expectedRootName;
 
-      // Ambil tahun yang benar-benar ada foldernya/filenya di ID Google Drive
       const detectedYears = Array.isArray(res.availableYears) && res.availableYears.length > 0
         ? res.availableYears.map(String).sort((a, b) => Number(b) - Number(a))
         : extractYearsFromDriveData(res.files || [], res.folderSummary || [], scannedName);
@@ -658,15 +670,9 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     }
   }, [extractFolderId, folderId, handleScanDriveContents]);
 
-  const handleDeleteDuplicatesInDrive = async () => {
+  const executeDeleteDuplicatesInDrive = useCallback(async () => {
     const rootId = extractFolderId(folderId);
-    if (!rootId) return showToast('warning', 'ID Kosong', 'Masukkan ID / Link Folder Google Drive terlebih dahulu.');
-    if (driveDuplicateAnalysis.duplicateCount === 0) {
-      return showToast('info', 'Tidak Ada Duplikat', `Tidak ditemukan file duplikat (nama & ukuran sama persis) di tahun ${activeYear}.`);
-    }
-    if (!window.confirm(`Hapus ${driveDuplicateAnalysis.duplicateCount} file duplikat (nama & ukuran sama persis) ke Trash Google Drive? 1 file asli tetap disimpan.`)) {
-      return;
-    }
+    if (!rootId || driveDuplicateAnalysis.duplicateCount === 0) return;
 
     setIsDedupingDrive(true);
     pushLoadingProgress({
@@ -718,12 +724,34 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       setIsDedupingDrive(false);
       pushLoadingProgress(false);
     }
+  }, [extractFolderId, folderId, driveDuplicateAnalysis, pushLoadingProgress, ownerKey, effectiveOwner, oauthToken, getRootFolderName, activeYear, showToast, handleScanDriveContents]);
+
+  const handleDeleteDuplicatesInDrive = () => {
+    const rootId = extractFolderId(folderId);
+    if (!rootId) return showToast('warning', 'ID Kosong', 'Masukkan ID / Link Folder Google Drive terlebih dahulu.');
+    if (driveDuplicateAnalysis.duplicateCount === 0) {
+      return showToast('info', 'Tidak Ada Duplikat', `Tidak ditemukan file duplikat (nama & ukuran sama persis) di tahun ${activeYear}.`);
+    }
+
+    showToast(
+      'warning',
+      `Konfirmasi Hapus ${driveDuplicateAnalysis.duplicateCount} Duplikat`,
+      'Pindahkan salinan ganda (nama & ukuran sama persis) ke Trash Google Drive? 1 file asli tetap disimpan.',
+      {
+        sticky: true,
+        confirmLabel: 'Ya, Pindahkan ke Trash',
+        cancelLabel: 'Batal',
+        onConfirm: () => {
+          setToast(null);
+          executeDeleteDuplicatesInDrive();
+        }
+      }
+    );
   };
 
-  const handleDeleteDriveFile = async (fileObj) => {
+  const executeDeleteDriveFile = useCallback(async (fileObj) => {
     const rootId = extractFolderId(folderId);
     if (!rootId || !fileObj?.id) return;
-    if (!window.confirm(`Hapus file "${fileObj.name}" ke Trash Google Drive?`)) return;
 
     pushLoadingProgress({ active: true, text: 'Menghapus File...', stepLabel: fileObj.name, progress: 50 });
     try {
@@ -749,6 +777,24 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     } finally {
       pushLoadingProgress(false);
     }
+  }, [extractFolderId, folderId, pushLoadingProgress, ownerKey, effectiveOwner, oauthToken, showToast, handleScanDriveContents, activeYear]);
+
+  const handleDeleteDriveFile = (fileObj) => {
+    if (!fileObj?.id) return;
+    showToast(
+      'warning',
+      'Hapus File ke Trash?',
+      `File "${fileObj.name}" akan dipindahkan ke Trash Google Drive.`,
+      {
+        sticky: true,
+        confirmLabel: 'Hapus',
+        cancelLabel: 'Batal',
+        onConfirm: () => {
+          setToast(null);
+          executeDeleteDriveFile(fileObj);
+        }
+      }
+    );
   };
 
   const handleResetAllDrive = async (e) => {
@@ -888,6 +934,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
         signature: makeExactSignature(trimmed, f.size, activeYear)
       };
     }));
+    setInlineRenameIdx(null);
+    setInlineRenameValue('');
     showToast('info', 'Nama Diganti', `Nama file diubah menjadi "${trimmed}".`);
   };
 
@@ -1524,48 +1572,89 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
   return (
     <div className="max-w-6xl mx-auto space-y-6 relative">
+      {/* TOAST 3D DIGITAL MODERN (PENGGANTI TOTAL POPUP BROWSER) */}
       {toast && (
         <div
           key={toast.id}
-          className={`fixed top-5 right-5 z-[9999] max-w-sm w-[92vw] rounded-2xl border backdrop-blur-xl shadow-2xl overflow-hidden ${
-            toast.type === 'success' ? 'bg-slate-950/95 border-emerald-400/60 text-emerald-50'
-              : toast.type === 'error' ? 'bg-slate-950/95 border-rose-400/60 text-rose-50'
-                : toast.type === 'warning' ? 'bg-slate-950/95 border-amber-400/60 text-amber-50'
-                  : 'bg-slate-950/95 border-sky-400/60 text-sky-50'
+          className={`fixed top-5 right-5 z-[9999] max-w-md w-[93vw] rounded-2xl border backdrop-blur-2xl overflow-hidden transition-all duration-300 ${
+            toast.type === 'success'
+              ? 'bg-gradient-to-br from-slate-950/95 via-emerald-950/75 to-slate-950/95 border-emerald-400/70 text-emerald-50 shadow-[0_18px_45px_rgba(16,185,129,0.32),inset_0_1px_0_rgba(255,255,255,0.16)]'
+              : toast.type === 'error'
+                ? 'bg-gradient-to-br from-slate-950/95 via-rose-950/75 to-slate-950/95 border-rose-400/70 text-rose-50 shadow-[0_18px_45px_rgba(244,63,94,0.35),inset_0_1px_0_rgba(255,255,255,0.16)]'
+                : toast.type === 'warning'
+                  ? 'bg-gradient-to-br from-slate-950/95 via-amber-950/75 to-slate-950/95 border-amber-400/70 text-amber-50 shadow-[0_18px_45px_rgba(245,158,11,0.35),inset_0_1px_0_rgba(255,255,255,0.16)]'
+                  : 'bg-gradient-to-br from-slate-950/95 via-sky-950/75 to-slate-950/95 border-sky-400/70 text-sky-50 shadow-[0_18px_45px_rgba(14,165,233,0.35),inset_0_1px_0_rgba(255,255,255,0.16)]'
           }`}
         >
-          <div className="p-4 flex items-start gap-3">
-            <div className="h-9 w-9 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+          <div className="p-4 flex items-start gap-3.5">
+            <div className="h-10 w-10 rounded-xl bg-gradient-to-b from-slate-800/90 to-slate-950 border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] flex items-center justify-center shrink-0 mt-0.5">
               <i className={`fa-solid ${
-                toast.type === 'success' ? 'fa-circle-check text-emerald-400'
-                  : toast.type === 'error' ? 'fa-circle-xmark text-rose-400'
-                    : toast.type === 'warning' ? 'fa-triangle-exclamation text-amber-400'
-                      : 'fa-bolt text-sky-400'
+                toast.type === 'success' ? 'fa-circle-check text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.7)]'
+                  : toast.type === 'error' ? 'fa-circle-xmark text-rose-400 drop-shadow-[0_0_8px_rgba(251,113,133,0.7)]'
+                    : toast.type === 'warning' ? 'fa-triangle-exclamation text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.7)]'
+                      : 'fa-bolt text-sky-400 drop-shadow-[0_0_8px_rgba(56,189,248,0.7)]'
               } text-lg`} />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="text-xs font-black uppercase tracking-wider">{toast.title}</div>
-              <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">{toast.message}</div>
-              {toast.actionLabel && toast.actionTab && setActiveTab && (
-                <button
-                  type="button"
-                  onClick={() => { setActiveTab(toast.actionTab); setToast(null); }}
-                  className="mt-2.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black uppercase tracking-wider"
-                >
-                  <i className="fa-solid fa-coins mr-1" /> {toast.actionLabel}
-                </button>
+              <div className="text-xs font-black uppercase tracking-wider flex items-center gap-2">
+                <span className="truncate">{toast.title}</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 font-mono text-white/80 shrink-0">3D OS</span>
+              </div>
+              <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">{toast.message}</div>
+
+              {(toast.onConfirm || (toast.actionLabel && toast.actionTab && setActiveTab)) && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {toast.onConfirm && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={toast.onConfirm}
+                        className="px-3.5 py-1.5 rounded-xl bg-gradient-to-b from-rose-400 to-rose-600 hover:from-rose-300 text-white text-[10px] font-black uppercase tracking-wider shadow-[0_6px_16px_rgba(225,29,72,0.45)] transition-all"
+                      >
+                        <i className="fa-solid fa-trash-can mr-1" /> {toast.confirmLabel || 'Ya, Lanjutkan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (toast.onCancel) toast.onCancel();
+                          setToast(null);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-white/15 text-[10px] font-bold transition-all"
+                      >
+                        {toast.cancelLabel || 'Batal'}
+                      </button>
+                    </>
+                  )}
+                  {toast.actionLabel && toast.actionTab && setActiveTab && (
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab(toast.actionTab); setToast(null); }}
+                      className="px-3 py-1.5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-[0_6px_16px_rgba(245,158,11,0.4)]"
+                    >
+                      <i className="fa-solid fa-coins mr-1" /> {toast.actionLabel}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
-            <button onClick={() => setToast(null)} className="text-slate-400 hover:text-white"><i className="fa-solid fa-xmark" /></button>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
+            >
+              <i className="fa-solid fa-xmark" />
+            </button>
           </div>
-          <div className="h-1 w-full bg-slate-900">
-            <div
-              className={`h-full transition-all ease-linear ${
-                toast.type === 'success' ? 'bg-emerald-400' : toast.type === 'error' ? 'bg-rose-400' : toast.type === 'warning' ? 'bg-amber-400' : 'bg-sky-400'
-              }`}
-              style={{ width: '100%', transitionDuration: `${toast.duration}ms` }}
-            />
-          </div>
+          {!toast.sticky && toast.duration > 0 && (
+            <div className="h-1 w-full bg-slate-950/90">
+              <div
+                className={`h-full transition-all ease-linear ${
+                  toast.type === 'success' ? 'bg-emerald-400' : toast.type === 'error' ? 'bg-rose-400' : toast.type === 'warning' ? 'bg-amber-400' : 'bg-sky-400'
+                }`}
+                style={{ width: '100%', transitionDuration: `${toast.duration}ms` }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -1732,7 +1821,6 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
           </div>
         </div>
 
-        {/* REKAP GOOGLE DRIVE + DROPDOWN TAHUN YANG TERBACA + TOMBOL HAPUS DUPLIKAT */}
         <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-900/90 via-slate-900/70 to-sky-950/40 border border-sky-400/25 shadow-inner space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="text-xs font-black text-sky-300 flex items-center gap-2 flex-wrap">
@@ -1908,15 +1996,42 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                   {selectedFiles.map((f, idx) => (
                     <div key={idx} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
                       <div className="min-w-0 flex-1">
-                        <div className="font-bold text-white truncate">{f.name} <span className="text-[9px] text-slate-400">({(f.size / 1024).toFixed(1)} KB)</span></div>
-                        <div className="text-[10px] text-emerald-400 truncate font-mono">Folder: {f.folderName}</div>
+                        {inlineRenameIdx === idx ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={inlineRenameValue}
+                              onChange={(e) => setInlineRenameValue(e.target.value)}
+                              className="flex-1 px-2 py-1 rounded bg-slate-950 border border-sky-400 text-white text-xs font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameQueueItem(idx, inlineRenameValue)}
+                              className="px-2 py-1 rounded bg-emerald-500 text-slate-950 text-[10px] font-black"
+                            >
+                              Simpan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setInlineRenameIdx(null); setInlineRenameValue(''); }}
+                              className="px-2 py-1 rounded bg-slate-800 text-slate-300 text-[10px] font-bold"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="font-bold text-white truncate">{f.name} <span className="text-[9px] text-slate-400">({(f.size / 1024).toFixed(1)} KB)</span></div>
+                            <div className="text-[10px] text-emerald-400 truncate font-mono">Folder: {f.folderName}</div>
+                          </>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => {
-                            const nextName = window.prompt('Ganti nama file sebelum upload:', f.name);
-                            if (nextName) handleRenameQueueItem(idx, nextName);
+                            setInlineRenameIdx(idx);
+                            setInlineRenameValue(f.name);
                           }}
                           className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[9px] font-bold"
                         >
