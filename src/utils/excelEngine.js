@@ -1,121 +1,281 @@
-import * as XLSX from 'xlsx';
+import * as XLSX from 'xlsx-js-style';
 
-/**
- * 1. FUNGSI EXPORT STANDARD (Bawaan Asli)
- */
-export const exportJsonToExcel = (data = [], fileName = 'Export_Data', sheetName = 'Sheet1') => {
-  try {
-    if (!data || !data.length) return alert('Tidak ada data yang dapat diekspor!');
-    
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const keys = Object.keys(data[0]);
-    const wscols = keys.map(key => {
-      const maxLength = Math.max(
-        key.length,
-        ...data.map(row => { const val = row[key]; return val ? val.toString().length : 0; })
-      );
-      return { wch: maxLength + 2 }; 
-    });
-    worksheet['!cols'] = wscols; 
+export const MONTH_NAMES = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
 
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
-    const safeFileName = fileName.replace(/\.xlsx$/i, '');
-    XLSX.writeFile(workbook, `${safeFileName}.xlsx`);
-  } catch (error) {
-    console.error('Gagal Excel:', error);
-    alert('Terjadi kesalahan: ' + error.message);
-  }
+export const BORDER_ALL_THIN = {
+  top: { style: 'thin', color: { rgb: '000000' } },
+  bottom: { style: 'thin', color: { rgb: '000000' } },
+  left: { style: 'thin', color: { rgb: '000000' } },
+  right: { style: 'thin', color: { rgb: '000000' } }
 };
 
-/**
- * 2. FUNGSI EXPORT TEMPLATE KEMENSOS (Baru)
- */
-export const generateKemensosExcel = (records, meta, filename = "Absen_Kemensos.xlsx") => {
-  try {
-    const aoa = [];
-    const merges = [];
-    
-    const blocks = [
-      [1, 2, 3, 4, 5],
-      [6, 7, 8, 9, 10],
-      [11, 12, 13, 14, 15],
-      [16, 17, 18, 19, 20],
-      [21, 22, 23, 24, 25],
-      [26, 27, 28, 29, 30, 31]
+export function extractNameFromFilename(filename = '') {
+  return String(filename)
+    .replace(/\.(xlsx|xls|csv)$/i, '')
+    .replace(/^(import_?absensi|absen|rekap|laporan)[_\-\s]*/i, '')
+    .replace(/\(\d+\)/g, '')
+    .replace(/[_\-]+/g, ' ')
+    .trim();
+}
+
+export function getEffectiveWorkdayBlocks(bulanTahun = '') {
+  const parts = String(bulanTahun || '').trim().split(/\s+/);
+  const monthName = parts[0] || '';
+  const yearStr = parts[1] || '';
+  const year = parseInt(yearStr, 10) || new Date().getFullYear();
+  const monthIndex =
+    MONTH_NAMES.indexOf(monthName) !== -1 ? MONTH_NAMES.indexOf(monthName) : new Date().getMonth();
+
+  const effectiveDays = [];
+  const date = new Date(year, monthIndex, 1);
+  while (date.getMonth() === monthIndex) {
+    const dayOfWeek = date.getDay();
+    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+      effectiveDays.push(date.getDate());
+    }
+    date.setDate(date.getDate() + 1);
+  }
+
+  const blocks = [];
+  for (let i = 0; i < effectiveDays.length; i += 5) {
+    blocks.push(effectiveDays.slice(i, i + 5));
+  }
+  return blocks;
+}
+
+export function parseAttendanceWorkbook(workbook, options = {}) {
+  const {
+    fileIndex = 0,
+    fileName = '',
+    fileKey = '',
+    fallbackFileName = '',
+    replaceBatchMode = true,
+    userProfile = {},
+    groupedList = [],
+    groupIndexByKey = new Map()
+  } = options;
+
+  let detectedMonth = null;
+  let detectedYear = null;
+
+  const firstSheetName = workbook?.SheetNames?.[0];
+  if (!firstSheetName) {
+    return { detectedMonth, detectedYear, rowCountInFile: 0 };
+  }
+
+  const ws = workbook.Sheets[firstSheetName];
+  const rawData = XLSX.utils.sheet_to_json(ws, { raw: false, header: 1 });
+
+  const fileRecordKey = fileKey || `file_${fileIndex}_${String(fileName).toLowerCase()}`;
+  let rowCountInFile = 0;
+
+  rawData.forEach((row) => {
+    if (!Array.isArray(row) || row.length === 0) return;
+
+    const nip = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : '';
+    const tanggalStr = row[1];
+    const kategori = row[2];
+    const waktu = row[4];
+
+    if (!tanggalStr || String(tanggalStr).toLowerCase() === 'tanggal') return;
+    if (nip.toLowerCase() === 'nip') return;
+
+    const fullDateMatch = String(tanggalStr).match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    let day = NaN;
+
+    if (fullDateMatch) {
+      day = parseInt(fullDateMatch[1], 10);
+      if (detectedMonth === null || detectedYear === null) {
+        detectedMonth = parseInt(fullDateMatch[2], 10) - 1;
+        detectedYear = parseInt(fullDateMatch[3], 10);
+      }
+    } else {
+      const fallbackMatch = String(tanggalStr).match(/(\d{4})-(\d{2})-(\d{2})/);
+      if (fallbackMatch) {
+        day = parseInt(fallbackMatch[3], 10);
+        if (detectedMonth === null || detectedYear === null) {
+          detectedYear = parseInt(fallbackMatch[1], 10);
+          detectedMonth = parseInt(fallbackMatch[2], 10) - 1;
+        }
+      } else {
+        day = parseInt(String(tanggalStr).substring(0, 2), 10);
+      }
+    }
+
+    if (Number.isNaN(day) || day < 1 || day > 31) return;
+
+    const cleanNip = nip && nip !== '-' ? nip : `NON-NIP-${fileIndex + 1}`;
+    const groupKey =
+      nip && nip !== '-' && !replaceBatchMode
+        ? `nip_${cleanNip}`
+        : `${fileRecordKey}_${cleanNip}`;
+
+    if (!groupIndexByKey.has(groupKey)) {
+      const defaultNama =
+        cleanNip === String(userProfile?.nip || '').trim()
+          ? userProfile?.nama || ''
+          : fallbackFileName || '';
+      groupIndexByKey.set(groupKey, groupedList.length);
+      groupedList.push({
+        _groupKey: groupKey,
+        nip: nip || '-',
+        nama: defaultNama,
+        sourceFile: fileName,
+        attendance: {}
+      });
+    }
+
+    const rec = groupedList[groupIndexByKey.get(groupKey)];
+    if (!rec.attendance[day]) rec.attendance[day] = { masuk: '', pulang: '' };
+
+    const cat = String(kategori || '').toLowerCase();
+    const jamClean = String(waktu || '').trim().substring(0, 5);
+    if (cat.includes('masuk')) rec.attendance[day].masuk = jamClean;
+    if (cat.includes('pulang') || cat.includes('keluar')) rec.attendance[day].pulang = jamClean;
+    rowCountInFile += 1;
+  });
+
+  if (rowCountInFile === 0 && !groupIndexByKey.has(fileRecordKey)) {
+    groupedList.push({
+      _groupKey: fileRecordKey,
+      nip: '-',
+      nama: fallbackFileName || '',
+      sourceFile: fileName,
+      attendance: {}
+    });
+  }
+
+  return { detectedMonth, detectedYear, rowCountInFile };
+}
+
+export function buildKemensosExcelWorkbook({
+  blocks = [],
+  meta = {},
+  parsedRecords = [],
+  signatures = {}
+}) {
+  const aoa = [];
+  const merges = [];
+  let currentRow = 0;
+
+  const totalCols = 18; // NO, NAMA, NIP + (5 hari * 3 kolom)
+
+  blocks.forEach((blockDays) => {
+    aoa.push([
+      {
+        v: 'ABSENSI PPPK - PROGRAM KELUARGA HARAPAN - KEMENTERIAN SOSIAL',
+        s: { font: { bold: true, sz: 14 }, alignment: { horizontal: 'center', vertical: 'center' } }
+      }
+    ]);
+    aoa.push([
+      {
+        v: `PROVINSI ${(meta.provinsi || '').toUpperCase()}, KABUPATEN ${(meta.kabupaten || '').toUpperCase()}, KECAMATAN ${(meta.kecamatan || '').toUpperCase()}`,
+        s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' } }
+      }
+    ]);
+    aoa.push([
+      {
+        v: `BULAN ${(meta.bulanTahun || '').toUpperCase()}`,
+        s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' } }
+      }
+    ]);
+    aoa.push([]);
+
+    merges.push({ s: { r: currentRow, c: 0 }, e: { r: currentRow, c: totalCols - 1 } });
+    merges.push({ s: { r: currentRow + 1, c: 0 }, e: { r: currentRow + 1, c: totalCols - 1 } });
+    merges.push({ s: { r: currentRow + 2, c: 0 }, e: { r: currentRow + 2, c: totalCols - 1 } });
+    currentRow += 4;
+
+    const header1 = [
+      { v: 'NO', s: { font: { bold: true, sz: 11 }, alignment: { vertical: 'center', horizontal: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } },
+      { v: 'NAMA', s: { font: { bold: true, sz: 11 }, alignment: { vertical: 'center', horizontal: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } },
+      { v: 'NIP', s: { font: { bold: true, sz: 11 }, alignment: { vertical: 'center', horizontal: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } }
+    ];
+    const header2 = [
+      { v: '', s: { border: BORDER_ALL_THIN } },
+      { v: '', s: { border: BORDER_ALL_THIN } },
+      { v: '', s: { border: BORDER_ALL_THIN } }
     ];
 
-    let currentRow = 0;
+    merges.push({ s: { r: currentRow, c: 0 }, e: { r: currentRow + 1, c: 0 } });
+    merges.push({ s: { r: currentRow, c: 1 }, e: { r: currentRow + 1, c: 1 } });
+    merges.push({ s: { r: currentRow, c: 2 }, e: { r: currentRow + 1, c: 2 } });
 
-    blocks.forEach((blockDays) => {
-      aoa.push(["ABSENSI PPPK - PROGRAM KELUARGA HARAPAN - KEMENTERIAN SOSIAL"]);
-      aoa.push([`PROVINSI ${meta.provinsi.toUpperCase()}, KABUPATEN ${meta.kabupaten.toUpperCase()}, KECAMATAN ${meta.kecamatan.toUpperCase()}`]);
-      aoa.push([`BULAN ${meta.bulanTahun.toUpperCase()}`]);
-      aoa.push([]);
-      
-      merges.push({ s: {r: currentRow, c: 0}, e: {r: currentRow, c: 17} });
-      merges.push({ s: {r: currentRow + 1, c: 0}, e: {r: currentRow + 1, c: 17} });
-      merges.push({ s: {r: currentRow + 2, c: 0}, e: {r: currentRow + 2, c: 17} });
-      
-      currentRow += 4; 
-
-      const header1 = ["NO", "NAMA", "NIP"];
-      const header2 = ["", "", ""];
-      
-      merges.push({ s: {r: currentRow, c: 0}, e: {r: currentRow + 1, c: 0} }); 
-      merges.push({ s: {r: currentRow, c: 1}, e: {r: currentRow + 1, c: 1} }); 
-      merges.push({ s: {r: currentRow, c: 2}, e: {r: currentRow + 1, c: 2} }); 
-
-      let colIndex = 3;
-      blockDays.forEach(day => {
-        header1.push(`Tanggal : ${day} ${meta.bulanTahun.replace(/[0-9]/g, '').trim()} ${meta.bulanTahun.replace(/[^0-9]/g, '')}`);
-        header1.push(""); header1.push("");
-        header2.push("Jam Masuk"); header2.push("Jam Pulang"); header2.push("Paraf");
-        merges.push({ s: {r: currentRow, c: colIndex}, e: {r: currentRow, c: colIndex + 2} });
-        colIndex += 3;
+    let colIndex = 3;
+    blockDays.forEach((day) => {
+      header1.push({
+        v: `Tanggal : ${day} ${meta.bulanTahun}`,
+        s: { font: { bold: true, sz: 11 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } }
       });
+      header1.push({ v: '', s: { border: BORDER_ALL_THIN } });
+      header1.push({ v: '', s: { border: BORDER_ALL_THIN } });
 
-      aoa.push(header1); aoa.push(header2);
-      currentRow += 2;
+      header2.push({ v: 'Masuk', s: { font: { bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } });
+      header2.push({ v: 'Pulang', s: { font: { bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } });
+      header2.push({ v: 'Paraf', s: { font: { bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN, fill: { fgColor: { rgb: 'FFF3F4F6' } } } });
 
-      records.forEach((rec, idx) => {
-        const row = [idx + 1, rec.nama, rec.nip];
-        blockDays.forEach(day => {
-          const att = rec.attendance[day] || { masuk: "", pulang: "" };
-          row.push(att.masuk); row.push(att.pulang); row.push(""); 
-        });
-        aoa.push(row);
-        currentRow += 1;
-      });
-
-      aoa.push([]); aoa.push([]);
-      currentRow += 2;
+      merges.push({ s: { r: currentRow, c: colIndex }, e: { r: currentRow, c: colIndex + 2 } });
+      colIndex += 3;
     });
 
-    const emptyRow = Array(18).fill("");
-    let sig1 = [...emptyRow]; sig1[13] = "Mengetahui,"; aoa.push(sig1);
-    let sig2 = [...emptyRow]; sig2[13] = "Pejabat Penandatangan"; aoa.push(sig2);
-    aoa.push([]); aoa.push([]); aoa.push([]);
-    let sig3 = [...emptyRow]; sig3[13] = meta.pejabatNama; aoa.push(sig3);
-    let sig4 = [...emptyRow]; sig4[13] = `NIP. ${meta.pejabatNip}`; aoa.push(sig4);
+    while (header1.length < totalCols) {
+      header1.push({ v: '', s: {} });
+      header2.push({ v: '', s: {} });
+    }
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!merges'] = merges;
-    ws['!cols'] = [
-      {wch: 5}, {wch: 28}, {wch: 22}, 
-      {wch: 11}, {wch: 11}, {wch: 6}, 
-      {wch: 11}, {wch: 11}, {wch: 6}, 
-      {wch: 11}, {wch: 11}, {wch: 6}, 
-      {wch: 11}, {wch: 11}, {wch: 6}, 
-      {wch: 11}, {wch: 11}, {wch: 6}, 
-    ];
+    aoa.push(header1);
+    aoa.push(header2);
+    currentRow += 2;
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Absen_Kemensos");
-    const safeFileName = filename.replace(/\.xlsx$/i, '');
-    XLSX.writeFile(wb, `${safeFileName}.xlsx`);
-  } catch (error) {
-    console.error('Gagal Kemensos Excel:', error);
-    alert('Terjadi kesalahan: ' + error.message);
-  }
-};
+    parsedRecords.forEach((rec, idx) => {
+      const parafKey = rec._groupKey || rec.nip;
+      const parafImg = signatures.parafPegawai?.[parafKey] || signatures.parafPegawai?.[rec.nip];
+
+      const row = [
+        { v: idx + 1, s: { font: { sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN } },
+        { v: rec.nama || '-', s: { font: { bold: true, sz: 10 }, alignment: { vertical: 'center' }, border: BORDER_ALL_THIN } },
+        { v: rec.nip || '-', s: { font: { bold: true, sz: 10 }, alignment: { vertical: 'center' }, border: BORDER_ALL_THIN } }
+      ];
+
+      blockDays.forEach((day) => {
+        const att = rec.attendance?.[day];
+        const isMissing = !att || (!att.masuk && !att.pulang);
+        const cellStyle = isMissing
+          ? { fill: { fgColor: { rgb: 'FFDC2626' } }, font: { color: { rgb: 'FFFFFFFF' }, bold: true, sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN }
+          : { font: { sz: 10 }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER_ALL_THIN };
+
+        row.push({ v: att?.masuk || '-', s: cellStyle });
+        row.push({ v: att?.pulang || '-', s: cellStyle });
+        row.push({ v: !isMissing && parafImg ? '[Paraf]' : '', s: cellStyle });
+      });
+
+      while (row.length < totalCols) {
+        row.push({ v: '', s: {} });
+      }
+
+      aoa.push(row);
+      currentRow += 1;
+    });
+
+    aoa.push([]);
+    aoa.push([]);
+    currentRow += 2;
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = merges;
+  ws['!pageSetup'] = { paperSize: 14, orientation: 'landscape', scale: 85 };
+  ws['!cols'] = [
+    { wch: 5 },
+    { wch: 28 },
+    { wch: 22 },
+    ...Array.from({ length: 15 }, () => ({ wch: 9 }))
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Absen_Kemensos');
+  return wb;
+}

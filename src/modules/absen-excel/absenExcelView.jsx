@@ -3,11 +3,13 @@ import { db } from '../../config/firebase';
 import { ref, update, push, serverTimestamp, get, onValue } from 'firebase/database';
 import * as XLSX from 'xlsx-js-style';
 import { SUPER_ADMIN_EMAIL } from '../../utils/tokenEngine';
-
-const monthNames = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-];
+import {
+  MONTH_NAMES,
+  extractNameFromFilename,
+  parseAttendanceWorkbook,
+  getEffectiveWorkdayBlocks,
+  buildKemensosExcelWorkbook
+} from '../../utils/excelTemplateUtils';
 
 export default function AbsenExcelView({
   userProfile,
@@ -107,7 +109,7 @@ export default function AbsenExcelView({
     );
 
     const today = new Date();
-    const currentMonth = monthNames[today.getMonth()];
+    const currentMonth = MONTH_NAMES[today.getMonth()];
     const currentYear = today.getFullYear();
     setMeta((prev) => ({
       ...prev,
@@ -117,16 +119,20 @@ export default function AbsenExcelView({
     let unsubRiwayat = () => {};
     if (activeUid) {
       const riwayatRef = ref(db, `riwayat_excel/${activeUid}`);
-      unsubRiwayat = onValue(riwayatRef, (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.val();
-          const formatted = Object.keys(data).map((key) => ({ id: key, ...data[key] }));
-          formatted.sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
-          setRiwayatList(formatted);
-        } else {
-          setRiwayatList([]);
-        }
-      });
+      unsubRiwayat = onValue(
+        riwayatRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const data = snapshot.val();
+            const formatted = Object.keys(data).map((key) => ({ id: key, ...data[key] }));
+            formatted.sort((a, b) => (b.tanggal || 0) - (a.tanggal || 0));
+            setRiwayatList(formatted);
+          } else {
+            setRiwayatList([]);
+          }
+        },
+        () => {}
+      );
     }
 
     return () => {
@@ -134,15 +140,6 @@ export default function AbsenExcelView({
       unsubRiwayat();
     };
   }, [activeUid, paymentSettings, getMenuTokenRule]);
-
-  const extractNameFromFilename = (filename = '') => {
-    return String(filename)
-      .replace(/\.(xlsx|xls|csv)$/i, '')
-      .replace(/^(import_?absensi|absen|rekap|laporan)[_\-\s]*/i, '')
-      .replace(/\(\d+\)/g, '')
-      .replace(/[_\-]+/g, ' ')
-      .trim();
-  };
 
   const handleFileUpload = async (e) => {
     const files = Array.from(e.target.files || []);
@@ -189,84 +186,22 @@ export default function AbsenExcelView({
           reader.onload = (evt) => {
             try {
               const wb = XLSX.read(evt.target.result, { type: 'binary' });
-              const ws = wb.Sheets[wb.SheetNames[0]];
-              const rawData = XLSX.utils.sheet_to_json(ws, { raw: false, header: 1 });
-
-              const fileRecordKey = `${fileKey}`;
-              let rowCountInFile = 0;
-
-              rawData.forEach((row) => {
-                let nip = row[0] !== undefined && row[0] !== null ? String(row[0]).trim() : '';
-                const tanggalStr = row[1];
-                const kategori = row[2];
-                const waktu = row[4];
-
-                if (!tanggalStr || String(tanggalStr).toLowerCase() === 'tanggal') return;
-                if (nip.toLowerCase() === 'nip') return;
-
-                const fullDateMatch = String(tanggalStr).match(/(\d{2})\/(\d{2})\/(\d{4})/);
-                let day = NaN;
-
-                if (fullDateMatch) {
-                  day = parseInt(fullDateMatch[1], 10);
-                  if (detectedMonth === null || detectedYear === null) {
-                    detectedMonth = parseInt(fullDateMatch[2], 10) - 1;
-                    detectedYear = parseInt(fullDateMatch[3], 10);
-                  }
-                } else {
-                  const fallbackMatch = String(tanggalStr).match(/(\d{4})-(\d{2})-(\d{2})/);
-                  if (fallbackMatch) {
-                    day = parseInt(fallbackMatch[3], 10);
-                    if (detectedMonth === null || detectedYear === null) {
-                      detectedYear = parseInt(fallbackMatch[1], 10);
-                      detectedMonth = parseInt(fallbackMatch[2], 10) - 1;
-                    }
-                  } else {
-                    day = parseInt(String(tanggalStr).substring(0, 2), 10);
-                  }
-                }
-
-                if (isNaN(day) || day < 1 || day > 31) return;
-
-                const cleanNip = nip && nip !== '-' ? nip : `NON-NIP-${i + 1}`;
-                const groupKey =
-                  nip && nip !== '-' && !replaceBatchMode
-                    ? `nip_${cleanNip}`
-                    : `${fileRecordKey}_${cleanNip}`;
-
-                if (!groupIndexByKey.has(groupKey)) {
-                  const defaultNama =
-                    cleanNip === String(userProfile?.nip || '').trim()
-                      ? userProfile?.nama || ''
-                      : fallbackFileName || '';
-                  groupIndexByKey.set(groupKey, groupedList.length);
-                  groupedList.push({
-                    _groupKey: groupKey,
-                    nip: nip || '-',
-                    nama: defaultNama,
-                    sourceFile: file.name,
-                    attendance: {}
-                  });
-                }
-
-                const rec = groupedList[groupIndexByKey.get(groupKey)];
-                if (!rec.attendance[day]) rec.attendance[day] = { masuk: '', pulang: '' };
-
-                const cat = String(kategori || '').toLowerCase();
-                const jamClean = String(waktu || '').trim().substring(0, 5);
-                if (cat.includes('masuk')) rec.attendance[day].masuk = jamClean;
-                if (cat.includes('pulang') || cat.includes('keluar')) rec.attendance[day].pulang = jamClean;
-                rowCountInFile += 1;
+              const result = parseAttendanceWorkbook(wb, {
+                fileIndex: i,
+                fileName: file.name,
+                fileKey,
+                fallbackFileName,
+                replaceBatchMode,
+                userProfile,
+                groupedList,
+                groupIndexByKey
               });
 
-              if (rowCountInFile === 0 && !groupIndexByKey.has(fileRecordKey)) {
-                groupedList.push({
-                  _groupKey: fileRecordKey,
-                  nip: '-',
-                  nama: fallbackFileName || '',
-                  sourceFile: file.name,
-                  attendance: {}
-                });
+              if (result.detectedMonth !== null && detectedMonth === null) {
+                detectedMonth = result.detectedMonth;
+              }
+              if (result.detectedYear !== null && detectedYear === null) {
+                detectedYear = result.detectedYear;
               }
             } catch (err) {
               console.error('Gagal baca file Excel:', file.name, err);
@@ -280,7 +215,7 @@ export default function AbsenExcelView({
       if (detectedMonth !== null && detectedYear !== null) {
         setMeta((prev) => ({
           ...prev,
-          bulanTahun: `${monthNames[detectedMonth]} ${detectedYear}`
+          bulanTahun: `${MONTH_NAMES[detectedMonth]} ${detectedYear}`
         }));
       }
 
@@ -333,32 +268,11 @@ export default function AbsenExcelView({
     reader.readAsDataURL(file);
   };
 
-  const getEffectiveBlocks = () => {
-    const parts = String(meta.bulanTahun || '').trim().split(/\s+/);
-    const monthName = parts[0] || '';
-    const yearStr = parts[1] || '';
-    const year = parseInt(yearStr, 10) || new Date().getFullYear();
-    const monthIndex =
-      monthNames.indexOf(monthName) !== -1 ? monthNames.indexOf(monthName) : new Date().getMonth();
-
-    const effectiveDays = [];
-    const date = new Date(year, monthIndex, 1);
-    while (date.getMonth() === monthIndex) {
-      const dayOfWeek = date.getDay();
-      if (dayOfWeek !== 0 && dayOfWeek !== 6) effectiveDays.push(date.getDate());
-      date.setDate(date.getDate() + 1);
-    }
-
-    const blocks = [];
-    for (let i = 0; i < effectiveDays.length; i += 5) {
-      blocks.push(effectiveDays.slice(i, i + 5));
-    }
-    return blocks;
-  };
+  const getEffectiveBlocks = () => getEffectiveWorkdayBlocks(meta.bulanTahun);
 
   const hasParafText = (rec, day) => {
     const att = rec.attendance?.[day];
-    return att && (att.masuk || att.pulang);
+    return Boolean(att && (att.masuk || att.pulang));
   };
 
   const getTotalTokenCost = () => {
@@ -386,13 +300,14 @@ export default function AbsenExcelView({
             parseInt(userData.token !== undefined ? userData.token : userData.tokens || 0, 10) || 0;
         }
 
-        const updates = {};
         const newTokenBalance = Math.max(0, freshToken - totalCost);
 
-        updates[`users/${activeUid}/token`] = newTokenBalance;
-        updates[`users/${activeUid}/tokens`] = newTokenBalance;
+        await update(ref(db, `users/${activeUid}`), {
+          token: newTokenBalance,
+          tokens: newTokenBalance
+        });
 
-        updates[`riwayat_excel/${activeUid}/${historyKey}`] = {
+        await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
           tanggal: serverTimestamp(),
           jumlahFile: parsedRecords.length || 1,
           tokenTerpotong: totalCost,
@@ -401,9 +316,7 @@ export default function AbsenExcelView({
           namaFile: fileName,
           bulan: meta.bulanTahun,
           status: 'Sukses'
-        };
-
-        await update(ref(db), updates);
+        });
       } else {
         await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
           tanggal: serverTimestamp(),
@@ -417,24 +330,27 @@ export default function AbsenExcelView({
         });
       }
 
-      const logRef = ref(db, 'usage_logs');
-      await push(logRef, {
-        userUid: activeUid,
-        nama: userProfile?.nama || 'User',
-        email: userProfile?.email || '',
-        menu: 'Converter Absen (PDF/Excel)',
-        keterangan: `Export ${jenisEksport} (${parsedRecords.length} pegawai) - ${meta.bulanTahun}${extraNote}`,
-        cost: isAdmin ? 0 : totalCost,
-        status: 'BERHASIL',
-        timestamp: Date.now()
-      });
+      try {
+        await push(ref(db, 'usage_logs'), {
+          userUid: activeUid,
+          nama: userProfile?.nama || 'User',
+          email: userProfile?.email || '',
+          menu: 'Converter Absen (PDF/Excel)',
+          keterangan: `Export ${jenisEksport} (${parsedRecords.length} pegawai) - ${meta.bulanTahun}${extraNote}`,
+          cost: isAdmin ? 0 : totalCost,
+          status: 'BERHASIL',
+          timestamp: Date.now()
+        });
+      } catch (logErr) {
+        console.warn('[usage_logs skipped]', logErr?.message || logErr);
+      }
     } catch (err) {
       console.error('Error memotong token database:', err);
     }
   };
 
   // =======================================================================
-  // 1. MESIN EXPORT PDF F4 LANDSCAPE (JUDUL 14PT BOLD, ISI 12PT, 1 PDF GABUNGAN)
+  // 1. MESIN EXPORT PDF F4 LANDSCAPE (330x215mm • RAPI TANPA TERPOTONG)
   // =======================================================================
   const handleExportPDF = async () => {
     const sisaToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
@@ -450,7 +366,7 @@ export default function AbsenExcelView({
       return;
     }
 
-    setProgressLoading(true, 'MENYUSUN PDF F4 (14PT / 12PT)...', 25, 'Menggabungkan data seluruh pegawai...', 1, 3);
+    setProgressLoading(true, 'MENYUSUN PDF F4 LANDSCAPE...', 25, 'Menggabungkan data seluruh pegawai...', 1, 3);
 
     try {
       if (typeof window !== 'undefined' && !window.html2pdf) {
@@ -475,65 +391,102 @@ export default function AbsenExcelView({
       }).format(new Date());
 
       let htmlContent = `
-        <div id="pdf-container" style="font-family: 'Arial', sans-serif; font-size: 12pt; color: #000; background-color: #fff; padding: 8px 12px;">
+        <div id="pdf-container" style="font-family: Arial, Helvetica, sans-serif; color: #000; background-color: #fff; width: 100%; box-sizing: border-box; padding: 0;">
           <style>
+            * { box-sizing: border-box; }
+            .meta-gen {
+              font-size: 7.5pt;
+              color: #334155;
+              margin: 0 0 4px 0;
+              text-align: right;
+            }
             .block-container {
-              page-break-inside: avoid;
               width: 100%;
-              margin-bottom: 18px;
+              margin-bottom: 14px;
+              page-break-inside: avoid;
+              break-inside: avoid;
             }
             .header-container {
               text-align: center;
-              margin-bottom: 10px;
+              margin-bottom: 6px;
               font-weight: bold;
-              line-height: 1.35;
-              font-size: 14pt;
+              line-height: 1.25;
+              font-size: 11pt;
             }
-            table {
+            table.absen-table {
               width: 100%;
               border-collapse: collapse;
               table-layout: fixed;
-              font-size: 12pt;
+              font-size: 7.5pt;
             }
-            th, td {
-              border: 1px solid #000;
-              padding: 4px 3px;
+            table.absen-table th,
+            table.absen-table td {
+              border: 0.75px solid #000;
+              padding: 3px 2px;
               text-align: center;
               vertical-align: middle;
-              overflow: hidden;
-              word-wrap: break-word;
-              font-size: 12pt;
               line-height: 1.15;
+              overflow: hidden;
             }
-            th {
+            table.absen-table th {
               background-color: #f3f4f6;
               font-weight: bold;
             }
-            .col-no { width: 3.5%; }
-            .col-nama { width: 17.5%; }
-            .col-nip { width: 14%; }
-            .col-jam { width: 3.61%; }
-            .bg-red { background-color: #ff0000 !important; color: #ffffff !important; font-weight: bold; }
-            .text-left { text-align: left !important; padding-left: 6px; }
+            .th-main {
+              font-size: 8pt;
+              white-space: nowrap;
+            }
+            .th-tgl {
+              font-size: 7.5pt;
+              white-space: nowrap;
+            }
+            .th-sub {
+              font-size: 7pt;
+              white-space: nowrap;
+              padding: 3px 1px !important;
+            }
+            .col-no   { width: 3%; }
+            .col-nama { width: 17%; }
+            .col-nip  { width: 12.5%; }
+            .col-jam  { width: 4.5%; }
+            .bg-red {
+              background-color: #dc2626 !important;
+              color: #ffffff !important;
+              font-weight: bold;
+            }
+            .text-left {
+              text-align: left !important;
+              padding-left: 5px !important;
+              word-break: break-word;
+            }
             .text-bold { font-weight: bold; }
-            .meta-gen { font-size: 9pt; color: #334155; margin-bottom: 6px; text-align: right; }
+            .cell-nip {
+              font-size: 7pt;
+              white-space: nowrap;
+            }
+            .cell-jam {
+              font-size: 7.5pt;
+              white-space: nowrap;
+            }
             .ttd-container {
               width: 100%;
               display: flex;
               justify-content: flex-end;
-              margin-top: 22px;
+              margin-top: 14px;
               page-break-inside: avoid;
+              break-inside: avoid;
             }
             .ttd-box {
-              width: 340px;
+              width: 280px;
               text-align: center;
               font-weight: bold;
               position: relative;
-              font-size: 12pt;
+              font-size: 9pt;
+              line-height: 1.3;
             }
-            .img-paraf { max-width: 36px; max-height: 24px; display: block; margin: 0 auto; object-fit: contain; }
-            .img-ttd { max-width: 160px; max-height: 75px; position: relative; z-index: 2; margin: 4px auto; object-fit: contain; }
-            .img-stempel { position: absolute; max-width: 115px; max-height: 115px; left: -20px; top: -10px; opacity: 0.85; z-index: 1; object-fit: contain; }
+            .img-paraf { max-width: 30px; max-height: 18px; display: block; margin: 0 auto; object-fit: contain; }
+            .img-ttd { max-width: 140px; max-height: 60px; position: relative; z-index: 2; margin: 2px auto; object-fit: contain; }
+            .img-stempel { position: absolute; max-width: 95px; max-height: 95px; left: -10px; top: -8px; opacity: 0.85; z-index: 1; object-fit: contain; }
           </style>
           <div class="meta-gen">Dibuat otomatis: ${nowWita} WITA</div>
       `;
@@ -548,7 +501,7 @@ export default function AbsenExcelView({
               <div>PROVINSI ${(meta.provinsi || '').toUpperCase()}, KABUPATEN ${(meta.kabupaten || '').toUpperCase()}, KECAMATAN ${(meta.kecamatan || '').toUpperCase()}</div>
               <div>BULAN ${(meta.bulanTahun || '').toUpperCase()}</div>
             </div>
-            <table>
+            <table class="absen-table">
               <colgroup>
                 <col class="col-no" />
                 <col class="col-nama" />
@@ -561,20 +514,20 @@ export default function AbsenExcelView({
               </colgroup>
               <thead>
                 <tr>
-                  <th rowspan="2">NO</th>
-                  <th rowspan="2">NAMA</th>
-                  <th rowspan="2">NIP</th>
+                  <th rowspan="2" class="th-main">NO</th>
+                  <th rowspan="2" class="th-main">NAMA</th>
+                  <th rowspan="2" class="th-main">NIP</th>
         `;
 
         blockDays.forEach((day) => {
-          htmlContent += `<th colspan="3">Tanggal: ${day} ${meta.bulanTahun}</th>`;
+          htmlContent += `<th colspan="3" class="th-tgl">Tanggal : ${day} ${meta.bulanTahun}</th>`;
         });
         for (let i = 0; i < emptyDaysCount; i++) {
           htmlContent += `<th colspan="3" style="border: none !important; background: transparent !important;"></th>`;
         }
         htmlContent += `</tr><tr>`;
         blockDays.forEach(() => {
-          htmlContent += `<th>Masuk</th><th>Pulang</th><th>Paraf</th>`;
+          htmlContent += `<th class="th-sub">Masuk</th><th class="th-sub">Pulang</th><th class="th-sub">Paraf</th>`;
         });
         for (let i = 0; i < emptyDaysCount; i++) {
           htmlContent += `<th style="border: none !important; background: transparent !important;"></th><th style="border: none !important; background: transparent !important;"></th><th style="border: none !important; background: transparent !important;"></th>`;
@@ -589,7 +542,7 @@ export default function AbsenExcelView({
             <tr>
               <td>${idx + 1}</td>
               <td class="text-left text-bold">${rec.nama || '-'}</td>
-              <td class="text-bold">${rec.nip || '-'}</td>
+              <td class="text-bold cell-nip">${rec.nip || '-'}</td>
           `;
 
           blockDays.forEach((day) => {
@@ -607,8 +560,8 @@ export default function AbsenExcelView({
             }
 
             htmlContent += `
-              <td class="${bgClass}">${att?.masuk || '-'}</td>
-              <td class="${bgClass}">${att?.pulang || '-'}</td>
+              <td class="cell-jam ${bgClass}">${att?.masuk || '-'}</td>
+              <td class="cell-jam ${bgClass}">${att?.pulang || '-'}</td>
               <td class="${bgClass}">${parafHtml}</td>
             `;
           });
@@ -628,14 +581,14 @@ export default function AbsenExcelView({
         : '';
       const ttdImg = signatures.ttdPejabat
         ? `<img src="${signatures.ttdPejabat}" class="img-ttd" alt="ttd" />`
-        : '<div style="height: 60px;"></div>';
+        : '<div style="height: 55px;"></div>';
 
       htmlContent += `
         <div class="ttd-container">
           <div class="ttd-box">
             <div>Mengetahui,</div>
             <div>${meta.pejabatJabatan}</div>
-            <div style="position: relative; display: flex; justify-content: center; align-items: center; min-height: 80px;">
+            <div style="position: relative; display: flex; justify-content: center; align-items: center; min-height: 70px;">
               ${stempelImg}
               ${ttdImg}
             </div>
@@ -652,12 +605,12 @@ export default function AbsenExcelView({
 
       const pdfFileName = `Absen_Kemensos_${String(meta.kecamatan || 'WILAYAH').replace(/\s+/g, '_')}_${String(meta.bulanTahun || 'PERIODE').replace(/\s+/g, '_')}.pdf`;
       const opt = {
-        margin: 8,
+        margin: [6, 6, 6, 6],
         filename: pdfFileName,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true },
+        html2canvas: { scale: 2, useCORS: true, scrollY: 0, windowWidth: 1247 },
         jsPDF: { unit: 'mm', format: [330, 215], orientation: 'landscape' },
-        pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+        pagebreak: { mode: ['css', 'legacy'] }
       };
 
       await window.html2pdf().set(opt).from(tempDiv).save();
@@ -690,7 +643,7 @@ export default function AbsenExcelView({
   };
 
   // =======================================================================
-  // 2. MESIN EXPORT EXCEL (DIPERTAHANKAN SESUAI BLUEPRINT)
+  // 2. MESIN EXPORT EXCEL (MENGGUNAKAN EXCEL TEMPLATE UTILS)
   // =======================================================================
   const handleExportKemensos = async () => {
     const sisaToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
@@ -702,96 +655,22 @@ export default function AbsenExcelView({
 
     try {
       const blocks = getEffectiveBlocks();
-      const aoa = [];
-      const merges = [];
-      let currentRow = 0;
-
-      const borderAll = {
-        top: { style: 'thin', color: { rgb: '000000' } },
-        bottom: { style: 'thin', color: { rgb: '000000' } },
-        left: { style: 'thin', color: { rgb: '000000' } },
-        right: { style: 'thin', color: { rgb: '000000' } }
-      };
-
-      blocks.forEach((blockDays) => {
-        aoa.push([{ v: 'ABSENSI PPPK - PROGRAM KELUARGA HARAPAN - KEMENTERIAN SOSIAL', s: { font: { bold: true, sz: 14 }, alignment: { horizontal: 'center', vertical: 'center' } } }]);
-        aoa.push([{ v: `PROVINSI ${(meta.provinsi || '').toUpperCase()}, KABUPATEN ${(meta.kabupaten || '').toUpperCase()}, KECAMATAN ${(meta.kecamatan || '').toUpperCase()}`, s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' } } }]);
-        aoa.push([{ v: `BULAN ${(meta.bulanTahun || '').toUpperCase()}`, s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' } } }]);
-        aoa.push([]);
-
-        merges.push({ s: { r: currentRow, c: 0 }, e: { r: currentRow, c: 17 } });
-        merges.push({ s: { r: currentRow + 1, c: 0 }, e: { r: currentRow + 1, c: 17 } });
-        merges.push({ s: { r: currentRow + 2, c: 0 }, e: { r: currentRow + 2, c: 17 } });
-        currentRow += 4;
-
-        const header1 = [
-          { v: 'NO', s: { font: { bold: true, sz: 12 }, alignment: { vertical: 'center', horizontal: 'center' }, border: borderAll } },
-          { v: 'NAMA', s: { font: { bold: true, sz: 12 }, alignment: { vertical: 'center', horizontal: 'center' }, border: borderAll } },
-          { v: 'NIP', s: { font: { bold: true, sz: 12 }, alignment: { vertical: 'center', horizontal: 'center' }, border: borderAll } }
-        ];
-        const header2 = [{ v: '', s: { border: borderAll } }, { v: '', s: { border: borderAll } }, { v: '', s: { border: borderAll } }];
-
-        merges.push({ s: { r: currentRow, c: 0 }, e: { r: currentRow + 1, c: 0 } });
-        merges.push({ s: { r: currentRow, c: 1 }, e: { r: currentRow + 1, c: 1 } });
-        merges.push({ s: { r: currentRow, c: 2 }, e: { r: currentRow + 1, c: 2 } });
-
-        let colIndex = 3;
-        blockDays.forEach((day) => {
-          header1.push({ v: `Tanggal : ${day} ${meta.bulanTahun}`, s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll } });
-          header1.push({ v: '', s: { border: borderAll } });
-          header1.push({ v: '', s: { border: borderAll } });
-          header2.push({ v: 'Jam Masuk', s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll } });
-          header2.push({ v: 'Jam Pulang', s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll } });
-          header2.push({ v: 'Paraf', s: { font: { bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll } });
-          merges.push({ s: { r: currentRow, c: colIndex }, e: { r: currentRow, c: colIndex + 2 } });
-          colIndex += 3;
-        });
-
-        aoa.push(header1);
-        aoa.push(header2);
-        currentRow += 2;
-
-        parsedRecords.forEach((rec, idx) => {
-          const parafKey = rec._groupKey || rec.nip;
-          const parafImg = signatures.parafPegawai?.[parafKey] || signatures.parafPegawai?.[rec.nip];
-
-          const row = [
-            { v: idx + 1, s: { font: { sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll } },
-            { v: rec.nama, s: { font: { bold: true, sz: 12 }, alignment: { vertical: 'center' }, border: borderAll } },
-            { v: rec.nip, s: { font: { bold: true, sz: 12 }, alignment: { vertical: 'center' }, border: borderAll } }
-          ];
-
-          blockDays.forEach((day) => {
-            const att = rec.attendance?.[day];
-            const isMissing = !att || (!att.masuk && !att.pulang);
-            const cellStyle = isMissing
-              ? { fill: { fgColor: { rgb: 'FFFF0000' } }, font: { color: { rgb: 'FFFFFFFF' }, bold: true, sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll }
-              : { font: { sz: 12 }, alignment: { horizontal: 'center', vertical: 'center' }, border: borderAll };
-
-            row.push({ v: att?.masuk || '-', s: cellStyle });
-            row.push({ v: att?.pulang || '-', s: cellStyle });
-            row.push({ v: !isMissing && parafImg ? '[Paraf]' : '', s: cellStyle });
-          });
-
-          aoa.push(row);
-          currentRow += 1;
-        });
-
-        aoa.push([]);
-        aoa.push([]);
-        currentRow += 2;
+      const wb = buildKemensosExcelWorkbook({
+        blocks,
+        meta,
+        parsedRecords,
+        signatures
       });
-
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws['!merges'] = merges;
-      ws['!pageSetup'] = { paperSize: 14, orientation: 'landscape', scale: 85 };
-
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Absen_Kemensos');
 
       const excelFileName = `Absen_Kemensos_${String(meta.kecamatan || 'WILAYAH').replace(/\s+/g, '_').toUpperCase()}_${String(meta.bulanTahun || 'PERIODE').replace(/\s+/g, '_').toUpperCase()}.xlsx`;
       XLSX.writeFile(wb, excelFileName);
       await recordTransactionAndDeduct('EXCEL', excelFileName, totalCost);
+
+      notify(
+        'success',
+        'Export Excel Berhasil',
+        `${excelFileName} terunduh (${parsedRecords.length} pegawai).`
+      );
     } catch (error) {
       notify('error', 'Gagal Export Excel', error.message);
     }
@@ -819,7 +698,7 @@ export default function AbsenExcelView({
             <span className="h-9 w-9 rounded-xl bg-sky-400/20 border border-sky-300/40 flex items-center justify-center">
               <i className="fa-solid fa-file-pdf text-rose-400" />
             </span>
-            <span>Converter Absensi (Export PDF F4 • 14pt / 12pt)</span>
+            <span>Converter Absensi (Export PDF F4 • 330×215mm)</span>
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs bg-sky-950/80 text-sky-300 px-3 py-1 rounded-full border border-sky-400/35 font-mono font-bold">
@@ -943,7 +822,6 @@ export default function AbsenExcelView({
               </div>
             </div>
 
-            {/* UPLOAD TTD & STEMPEL: TERSEDIA UNTUK ADMIN & USER (USER +TOKEN SESUAI PENGATURAN ADMIN) */}
             <div className="mt-3 p-4 rounded-2xl bg-sky-950/35 border border-sky-400/30">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h4 className="text-xs font-black text-amber-300">
@@ -1032,15 +910,27 @@ export default function AbsenExcelView({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={handleExportPDF}
-          disabled={parsedRecords.length === 0}
-          className="w-full btn-3d-blue py-4 rounded-2xl font-black text-slate-950 bg-gradient-to-b from-sky-300 via-cyan-300 to-sky-500 shadow-[0_14px_32px_rgba(14,165,233,0.45),inset_0_1px_0_rgba(255,255,255,0.65)] disabled:opacity-50 uppercase text-xs tracking-wider transition-all"
-        >
-          <i className="fa-solid fa-file-pdf mr-2 text-rose-700" />
-          Download PDF Otomatis (F4 • Total {isAdmin ? '0' : totalCostPreview} Token)
-        </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={handleExportPDF}
+            disabled={parsedRecords.length === 0}
+            className="w-full btn-3d-blue py-4 rounded-2xl font-black text-slate-950 bg-gradient-to-b from-sky-300 via-cyan-300 to-sky-500 shadow-[0_14px_32px_rgba(14,165,233,0.45),inset_0_1px_0_rgba(255,255,255,0.65)] disabled:opacity-50 uppercase text-xs tracking-wider transition-all"
+          >
+            <i className="fa-solid fa-file-pdf mr-2 text-rose-700" />
+            Download PDF F4 ({isAdmin ? '0' : totalCostPreview} Token)
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportKemensos}
+            disabled={parsedRecords.length === 0}
+            className="w-full py-4 rounded-2xl font-black text-white bg-gradient-to-b from-emerald-500 to-emerald-700 border border-emerald-300/40 shadow-[0_14px_32px_rgba(16,185,129,0.3)] disabled:opacity-50 uppercase text-xs tracking-wider transition-all"
+          >
+            <i className="fa-solid fa-file-excel mr-2" />
+            Download Excel Kemensos ({isAdmin ? '0' : totalCostPreview} Token)
+          </button>
+        </div>
       </div>
 
       {/* TABEL RIWAYAT TRANSAKSI */}
