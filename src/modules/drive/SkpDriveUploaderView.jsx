@@ -90,7 +90,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
   const [oauthToken, setOauthToken] = useState(() => getCachedUserDriveToken(ownerKey, effectiveOwner.email));
   const [folderId, setFolderId] = useState('');
   const [tahunSkp, setTahunSkp] = useState(currentYear);
-  const [customYearInput, setCustomYearInput] = useState('');
+  const [availableYears, setAvailableYears] = useState([]);
   const [filesPerToken, setFilesPerToken] = useState(5);
   const [paymentSettings, setPaymentSettings] = useState({});
   const [remoteRules, setRemoteRules] = useState({});
@@ -113,6 +113,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [isResettingDrive, setIsResettingDrive] = useState(false);
+  const [isDedupingDrive, setIsDedupingDrive] = useState(false);
   const [editingHistoryItem, setEditingHistoryItem] = useState(null);
 
   const [resumeCheckpoint, setResumeCheckpoint] = useState(null);
@@ -201,11 +202,29 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     return digits.length === 4 ? digits : currentYear;
   }, [tahunSkp, currentYear]);
 
-  const yearOptions = useMemo(() => {
-    const yNow = Number(currentYear) || 2027;
-    const set = new Set([String(yNow - 2), String(yNow - 1), String(yNow), String(yNow + 1), activeYear]);
-    return Array.from(set).sort();
-  }, [currentYear, activeYear]);
+  // Deteksi duplikat exact di Drive: nama file sama persis (trim + lowercase) DAN ukuran file sama persis
+  const driveDuplicateAnalysis = useMemo(() => {
+    const groups = new Map();
+    driveContents.files.forEach((f) => {
+      const key = `${String(f.name || '').trim().toLowerCase()}__${Number(f.size) || 0}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(f);
+    });
+    const toDelete = [];
+    groups.forEach((list) => {
+      if (list.length > 1) {
+        const sorted = list.slice().sort((a, b) => (Number(a.lastUpdated) || 0) - (Number(b.lastUpdated) || 0));
+        for (let i = 1; i < sorted.length; i++) {
+          toDelete.push(sorted[i]);
+        }
+      }
+    });
+    return {
+      duplicateCount: toDelete.length,
+      duplicateFiles: toDelete,
+      duplicateIdSet: new Set(toDelete.map((x) => x.id))
+    };
+  }, [driveContents.files]);
 
   const getCheckpointStorageKey = useCallback(
     (uid, rootId, yr = activeYear) => `skp_resume_${encodeURIComponent(uid || ownerKey || 'anon')}_${rootId || 'default'}_${yr}`,
@@ -244,7 +263,6 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     return clean.includes(yr) ? clean : `${clean} ${yr}`;
   }, [skpRules.rootFolderTemplate, activeYear]);
 
-  // Format wajib: "RHK 1 TAHUN 2026" s/d "RHK 9 TAHUN 2026"
   const resolveSingleFolderName = useCallback((rhkNo, yearOverride = null) => {
     const yr = String(yearOverride || activeYear).trim();
     if (rhkNo) {
@@ -261,6 +279,19 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     const yr = String(yearOverride || activeYear).trim();
     return `${yr}__${normalizeName(name)}__${Number(size) || 0}`;
   }, [activeYear]);
+
+  const extractYearsFromDriveData = useCallback((rawFiles = [], folderSummary = [], scannedFolderName = '') => {
+    const yearSet = new Set();
+    const rx = /\b(202\d|203\d)\b/g;
+    const addFrom = (str) => {
+      const matches = String(str || '').match(rx);
+      if (matches) matches.forEach((y) => yearSet.add(y));
+    };
+    addFrom(scannedFolderName);
+    (Array.isArray(folderSummary) ? folderSummary : []).forEach((fs) => addFrom(`${fs.name || ''} ${fs.label || ''}`));
+    (Array.isArray(rawFiles) ? rawFiles : []).forEach((f) => addFrom(`${f.year || ''} ${f.folderName || ''} ${f.path || ''}`));
+    return Array.from(yearSet).sort((a, b) => Number(b) - Number(a));
+  }, []);
 
   const computeAccurateDriveStats = useCallback((rawFiles = [], folderSummary = [], targetYear = activeYear) => {
     const counts = {
@@ -358,8 +389,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       id: `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
       name: e.name || 'File',
       size: Number(e.size) || 0,
-      action: e.action || 'DIGABUNG_FOLDER_TUNGGAL',
-      reason: e.reason || 'File ganda tetap diupload & digabung dalam folder tunggal yang sama',
+      action: e.action || 'DIABAIKAN_ANTI_GANDA',
+      reason: e.reason || 'Nama file dan ukuran sama persis',
       rhk: e.rhk || 'LAIN-LAIN',
       folderName: e.folderName || '',
       monthLabel: e.monthLabel || '00. Umum',
@@ -463,7 +494,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     const monthLabel = detectMonthLabel(`${relativePath || ''} ${name || ''}`);
     const singleFolderName = resolveSingleFolderName(detection.rhkNo, activeYear);
     const dupCheck = forceDuplicate
-      ? { dup: true, source: 'Duplikat dalam batch (digabung dalam folder tunggal)' }
+      ? { dup: true, source: 'Duplikat dalam batch (nama & ukuran sama persis)' }
       : checkDuplicateInFolder(name, size, singleFolderName, driveFilesOverride);
 
     return {
@@ -523,7 +554,25 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
       const scannedUrl = res.scannedFolderUrl || `https://drive.google.com/drive/folders/${rootId}`;
       const scannedName = res.scannedFolderName || expectedRootName;
-      const stats = computeAccurateDriveStats(res.files || [], res.folderSummary || [], targetYear);
+
+      // Ambil tahun yang benar-benar ada foldernya/filenya di ID Google Drive
+      const detectedYears = Array.isArray(res.availableYears) && res.availableYears.length > 0
+        ? res.availableYears.map(String).sort((a, b) => Number(b) - Number(a))
+        : extractYearsFromDriveData(res.files || [], res.folderSummary || [], scannedName);
+
+      if (detectedYears.length > 0) {
+        setAvailableYears(detectedYears);
+      }
+
+      const effectiveYear = (detectedYears.length > 0 && !detectedYears.includes(targetYear))
+        ? detectedYears[0]
+        : targetYear;
+
+      if (effectiveYear !== tahunSkp && detectedYears.length > 0) {
+        setTahunSkp(effectiveYear);
+      }
+
+      const stats = computeAccurateDriveStats(res.files || [], res.folderSummary || [], effectiveYear);
 
       setDriveContents({
         scannedFolderName: scannedName,
@@ -535,7 +584,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       });
 
       const linksFromSummary = stats.folderSummary.map((fs) => ({
-        label: fs.label || fs.name || resolveSingleFolderName(fs.bucket === 'LAIN-LAIN' ? null : fs.bucket.replace('RHK ', ''), targetYear),
+        label: fs.label || fs.name || resolveSingleFolderName(fs.bucket === 'LAIN-LAIN' ? null : fs.bucket.replace('RHK ', ''), effectiveYear),
         link: fs.url || fs.link || scannedUrl,
         folderId: fs.folderId || rootId,
         fileCount: Number(fs.fileCount) || 0,
@@ -547,14 +596,14 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
         res.rootFolderId || rootId,
         scannedName,
         true,
-        targetYear
+        effectiveYear
       );
       setSavedFolderLinks(mergedLinks);
 
       const syncedMeta = stats.files.map((f) => ({
         name: f.name,
         size: Number(f.size) || 0,
-        tahun: targetYear,
+        tahun: effectiveYear,
         rhkBucket: f.rhkBucket || 'LAIN-LAIN',
         folderName: f.folderName || scannedName,
         monthLabel: f.monthLabel || '00. Umum',
@@ -579,7 +628,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       }
 
       if (!silent) {
-        showToast('success', `Drive ${targetYear} Tersinkron`, `${stats.totalFiles} file & ${mergedLinks.length} link folder cocok dengan Drive.`);
+        showToast('success', `Drive ${effectiveYear} Tersinkron`, `${stats.totalFiles} file & ${mergedLinks.length} link folder cocok dengan Drive.`);
       }
       return { driveFiles: stats.files, mergedLinks, folderSummary: stats.folderSummary };
     } catch (err) {
@@ -588,9 +637,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     } finally {
       setIsScanningDrive(false);
     }
-  }, [extractFolderId, folderId, activeYear, getRootFolderName, ownerKey, effectiveOwner, oauthToken, computeAccurateDriveStats, resolveSingleFolderName, mergeFolderLinks, showToast]);
+  }, [extractFolderId, folderId, activeYear, tahunSkp, getRootFolderName, ownerKey, effectiveOwner, oauthToken, extractYearsFromDriveData, computeAccurateDriveStats, resolveSingleFolderName, mergeFolderLinks, showToast]);
 
-  // Default: begitu folderId tersedia, otomatis baca/scan file Google Drive tahun berjalan
   useEffect(() => {
     const cleanId = extractFolderId(folderId);
     const key = `${cleanId}__${activeYear}`;
@@ -609,6 +657,68 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       await handleScanDriveContents(false, cleanId, cleanYr);
     }
   }, [extractFolderId, folderId, handleScanDriveContents]);
+
+  const handleDeleteDuplicatesInDrive = async () => {
+    const rootId = extractFolderId(folderId);
+    if (!rootId) return showToast('warning', 'ID Kosong', 'Masukkan ID / Link Folder Google Drive terlebih dahulu.');
+    if (driveDuplicateAnalysis.duplicateCount === 0) {
+      return showToast('info', 'Tidak Ada Duplikat', `Tidak ditemukan file duplikat (nama & ukuran sama persis) di tahun ${activeYear}.`);
+    }
+    if (!window.confirm(`Hapus ${driveDuplicateAnalysis.duplicateCount} file duplikat (nama & ukuran sama persis) ke Trash Google Drive? 1 file asli tetap disimpan.`)) {
+      return;
+    }
+
+    setIsDedupingDrive(true);
+    pushLoadingProgress({
+      active: true,
+      text: 'Menghapus File Duplikat di Google Drive...',
+      stepLabel: `${driveDuplicateAnalysis.duplicateCount} file ganda`,
+      progress: 30
+    });
+
+    try {
+      const token = getCachedUserDriveToken(ownerKey, effectiveOwner.email) || oauthToken;
+      let deletedCount = 0;
+
+      if (token) {
+        for (let i = 0; i < driveDuplicateAnalysis.duplicateFiles.length; i++) {
+          const dupFile = driveDuplicateAnalysis.duplicateFiles[i];
+          await trashDriveFileDirect(token, dupFile.id);
+          deletedCount++;
+          pushLoadingProgress({
+            active: true,
+            text: `Menghapus duplikat (${deletedCount}/${driveDuplicateAnalysis.duplicateCount})...`,
+            stepLabel: dupFile.name,
+            progress: Math.round((deletedCount / driveDuplicateAnalysis.duplicateCount) * 100)
+          });
+        }
+      } else {
+        const response = await fetch(GAS_URL, {
+          method: 'POST', redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'DEDUPLICATE_DRIVE_FILES',
+            folderId: rootId,
+            rootFolderName: getRootFolderName(activeYear),
+            tahunSkp: activeYear,
+            userUid: effectiveOwner.uid,
+            userEmail: effectiveOwner.email
+          })
+        });
+        const res = await response.json();
+        if (res.status !== 'success') throw new Error(res.message || 'Gagal hapus duplikat');
+        deletedCount = Number(res.deletedCount) || 0;
+      }
+
+      showToast('success', 'Duplikat Dibersihkan', `${deletedCount} file duplikat dipindahkan ke Trash. 1 file asli tetap aman.`);
+      await handleScanDriveContents(true, rootId, activeYear);
+    } catch (err) {
+      showToast('error', 'Gagal Hapus Duplikat', err.message);
+    } finally {
+      setIsDedupingDrive(false);
+      pushLoadingProgress(false);
+    }
+  };
 
   const handleDeleteDriveFile = async (fileObj) => {
     const rootId = extractFolderId(folderId);
@@ -675,6 +785,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
         rhkCounts: { 'RHK 1': 0, 'RHK 2': 0, 'RHK 3': 0, 'RHK 4': 0, 'RHK 5': 0, 'RHK 6': 0, 'RHK 7': 0, 'RHK 8': 0, 'RHK 9': 0, 'LAIN-LAIN': 0 },
         folderSummary: [], files: []
       }));
+      setAvailableYears([]);
       setUploadedFilesMeta([]);
       setSelectedFiles([]);
       setScanResult(null);
@@ -827,7 +938,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       dupeCount,
       byExt,
       totalMB: (totalBytes / (1024 * 1024)).toFixed(2),
-      estimatedTokens: selectedFiles.length > 0 ? Math.ceil(selectedFiles.length / filesPerToken) : 0
+      estimatedTokens: newCount > 0 ? Math.ceil(newCount / filesPerToken) : 0
     };
   }, [selectedFiles, filesPerToken]);
 
@@ -863,14 +974,15 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
         dupEntries.push({
           name: item.name,
           size: item.size,
-          action: 'DIGABUNG_FOLDER_TUNGGAL',
-          reason: `${built.duplicateSource} — folder "${singleFolderName}"`,
+          action: 'DIABAIKAN_ANTI_GANDA',
+          reason: `${built.duplicateSource} — tidak diupload ulang`,
           rhk: rhkBucket,
           folderName: singleFolderName,
           monthLabel
         });
+      } else {
+        queue.push(built);
       }
-      queue.push(built);
     }
 
     if (dupEntries.length > 0) await appendDuplicateLogs(dupEntries);
@@ -880,18 +992,20 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     const admin = isSuperAdmin(userProfile);
     const userToken = parseInt(userProfile?.tokens ?? userProfile?.token ?? 0, 10);
 
-    if (!admin && userToken < neededTokens) {
+    if (queue.length === 0 && dupEntries.length > 0) {
+      showToast('warning', 'Semua File Sudah Ada', `${dupEntries.length} file diabaikan karena nama & ukuran sama persis sudah ada di Drive.`);
+    } else if (!admin && userToken < neededTokens) {
       showToast(
         'error',
         `Token Habis / Kurang (Butuh ${neededTokens} Token)`,
-        `Terhitung ${queue.length} file (butuh ${neededTokens} Token, saldo Anda ${userToken} Token). Silakan isi token sebelum upload.`,
+        `Terhitung ${queue.length} file baru (${dupEntries.length} duplikat diabaikan). Saldo Anda ${userToken} Token.`,
         { duration: 9500, actionLabel: 'Beli / Isi Token', actionTab: 'token' }
       );
     } else {
       showToast(
         'info',
-        `Butuh ${neededTokens} Token (${queue.length} File)`,
-        `Siap masuk folder RHK 1–9 TAHUN ${activeYear} (saldo Anda: ${admin ? 'Unlimited' : `${userToken} Token`}).`
+        `Butuh ${neededTokens} Token (${queue.length} File Baru)`,
+        `${dupEntries.length} duplikat otomatis diabaikan. Siap masuk folder RHK 1–9 TAHUN ${activeYear}.`
       );
     }
   };
@@ -1007,6 +1121,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
             folderId: rootId,
             rootFolderName: expectedRootName,
             rhkFolders: missingRhkFolders,
+            tahunSkp: activeYear,
             userUid: effectiveOwner.uid,
             userEmail: effectiveOwner.email
           })
@@ -1068,7 +1183,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     const rootId = extractFolderId(folderId);
     if (!rootId) return showToast('warning', 'Folder Kosong', 'Masukkan Link / ID Folder Google Drive terlebih dahulu.');
 
-    let filesToUpload = selectedFiles.slice();
+    let filesToUpload = selectedFiles.filter((f) => !f.isDuplicate);
     if (isResumeMode && resumeCheckpoint) {
       const remSigs = new Set(resumeCheckpoint.remainingSignatures || []);
       const doneSigs = new Set(resumeCheckpoint.uploadedSignatures || []);
@@ -1076,34 +1191,27 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
     }
 
     if (filesToUpload.length === 0) {
-      return showToast('info', 'Antrean Kosong', 'Tidak ada file untuk diupload.');
+      return showToast('info', 'Antrean Kosong', 'Tidak ada file baru untuk diupload (duplikat diabaikan).');
     }
 
     const admin = isSuperAdmin(userProfile);
     const userToken = parseInt(userProfile?.tokens ?? userProfile?.token ?? 0, 10);
     const neededTokens = Math.ceil(filesToUpload.length / filesPerToken);
-    const dupCount = filesToUpload.filter((f) => f.isDuplicate).length;
 
     if (!admin && userToken < neededTokens) {
       showToast(
         'error',
         `Token Habis / Kurang (Butuh ${neededTokens} Token)`,
-        `Butuh ${neededTokens} Token untuk ${filesToUpload.length} file, saldo Anda ${userToken} Token. Silakan isi token terlebih dahulu.`,
+        `Butuh ${neededTokens} Token untuk ${filesToUpload.length} file baru, saldo Anda ${userToken} Token.`,
         { duration: 9500, actionLabel: 'Beli / Isi Token', actionTab: 'token' }
       );
       return;
     }
 
-    showToast(
-      'info',
-      `Konfirmasi Token: ${neededTokens} Token`,
-      `Akan mengupload ${filesToUpload.length} file ke folder TAHUN ${activeYear}.`
-    );
-
     setTokenConfirmModal({
       isResumeMode,
       totalFiles: filesToUpload.length,
-      dupCount,
+      dupCount: selectedFiles.filter((f) => f.isDuplicate).length,
       neededTokens,
       userToken,
       isAdmin: admin
@@ -1117,7 +1225,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
     const uid = effectiveOwner.uid || resolveUid(userProfile);
     const checkpointKey = getCheckpointStorageKey(uid, rootId, activeYear);
-    let filesToUpload = selectedFiles.slice();
+    let filesToUpload = selectedFiles.filter((f) => !f.isDuplicate);
     let sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     let alreadyUploadedSigs = new Set();
 
@@ -1155,8 +1263,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       uploaded: 0, duplicateMoved: 0, failed: 0, percent: 0,
       currentFile: 'Menyiapkan batch...',
       phase: activeOauthToken
-        ? `Upload Cepat ${activeYear} Drive User (Resumable)`
-        : 'Upload via GAS Fallback (Resumable)'
+        ? `Upload Cepat ${activeYear} Drive User (Anti-Duplikat)`
+        : 'Upload via GAS Fallback (Anti-Duplikat)'
     });
 
     const saveCheckpoint = (remainingList, uploadedSet) => {
@@ -1197,7 +1305,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
       );
 
       let totalUploaded = 0;
-      let totalDupMerged = 0;
+      let totalSkipped = 0;
       let totalFailed = 0;
       const allLinks = [];
       const newlyMeta = [];
@@ -1225,6 +1333,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
         try {
           let batchUploaded = 0;
+          let batchSkipped = 0;
 
           if (activeOauthToken) {
             await Promise.all(
@@ -1271,7 +1380,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                 mimeType: f.mimeType,
                 base64: f.base64Direct ? f.base64Direct : await toBase64(f.rawFile),
                 subfolders: [targetFolderName],
-                skipIfExactDuplicate: false,
+                skipIfExactDuplicate: true,
                 forceReplace: false
               });
             }
@@ -1290,12 +1399,13 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
               files: filesPayload
             });
 
-            batchUploaded = typeof result.uploadedCount === 'number' ? result.uploadedCount : batch.length;
+            batchUploaded = typeof result.uploadedCount === 'number' ? result.uploadedCount : 0;
+            batchSkipped = typeof result.skippedCount === 'number' ? result.skippedCount : 0;
             if (Array.isArray(result.folderLinks)) allLinks.push(...result.folderLinks);
           }
 
           totalUploaded += batchUploaded;
-          totalDupMerged += batch.filter((x) => x.isDuplicate).length;
+          totalSkipped += batchSkipped;
 
           batch.forEach((b) => {
             alreadyUploadedSigs.add(b.signature);
@@ -1320,7 +1430,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
         const processed = Math.min(i + batch.length, cappedQueue.length);
         setProgressState((prev) => ({
-          ...prev, done: processed, uploaded: totalUploaded, duplicateMoved: totalDupMerged,
+          ...prev, done: processed, uploaded: totalUploaded, duplicateMoved: totalSkipped,
           failed: totalFailed, percent: Math.round((processed / cappedQueue.length) * 100)
         }));
       }
@@ -1333,7 +1443,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
           menuKey: 'skp-drive',
           fileCount: cappedQueue.length,
           tx: tokenTx,
-          reason: 'Seluruh batch upload SKP Drive gagal setelah token terpotong'
+          reason: 'Tidak ada file baru terupload (gagal atau seluruhnya duplikat)'
         });
         tokenConsumed = false;
       }
@@ -1370,9 +1480,9 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
           userUid: uid, ownerIdentity: effectiveOwner, nama: effectiveOwner.nama, email: effectiveOwner.email,
           menu: 'SKP Drive (Folder/ZIP)', sessionId,
           txId: tokenTx?.txId || tokenTx?.ledgerId || null,
-          keterangan: `Upload SKP ${activeYear}: ${totalUploaded} terupload (${totalDupMerged} ganda digabung), ${totalFailed} gagal`,
+          keterangan: `Upload SKP ${activeYear}: ${totalUploaded} terupload, ${totalSkipped} duplikat diabaikan, ${totalFailed} gagal`,
           cost: actualCost,
-          status: totalUploaded > 0 ? 'BERHASIL' : 'GAGAL_REFUND',
+          status: totalUploaded > 0 ? 'BERHASIL' : 'DIABAIKAN_OR_REFUND',
           timestamp: Date.now()
         }));
       }
@@ -1385,8 +1495,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
 
       showToast(
         totalFailed === 0 ? 'success' : 'warning',
-        totalFailed === 0 ? 'Semua File Terupload' : 'Upload Sebagian (Bisa Resume)',
-        `${totalUploaded} terupload (${totalDupMerged} ganda digabung), ${totalFailed} gagal. Token: ${actualCost}.`
+        totalFailed === 0 ? 'Upload Selesai' : 'Upload Sebagian (Bisa Resume)',
+        `${totalUploaded} terupload, ${totalSkipped} duplikat diabaikan, ${totalFailed} gagal. Token: ${actualCost}.`
       );
       await handleScanDriveContents(true, rootId, activeYear);
     } catch (err) {
@@ -1469,8 +1579,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
             <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
               <div className="flex justify-between"><span className="text-slate-400">Owner Upload</span><b className="text-sky-300 font-mono truncate max-w-[200px]">{effectiveOwner.email || effectiveOwner.nama}</b></div>
               <div className="flex justify-between"><span className="text-slate-400">Tahun Target</span><b className="text-amber-300 font-mono">{activeYear}</b></div>
-              <div className="flex justify-between"><span className="text-slate-400">Total File Diupload</span><b className="text-white">{tokenConfirmModal.totalFiles} File</b></div>
-              <div className="flex justify-between"><span className="text-slate-400">Ganda (Digabung Folder)</span><b className="text-amber-300">{tokenConfirmModal.dupCount} File</b></div>
+              <div className="flex justify-between"><span className="text-slate-400">File Baru Diupload</span><b className="text-white">{tokenConfirmModal.totalFiles} File</b></div>
+              <div className="flex justify-between"><span className="text-slate-400">Duplikat Diabaikan</span><b className="text-amber-300">{tokenConfirmModal.dupCount} File</b></div>
               <div className="flex justify-between"><span className="text-slate-400">Saldo Token Anda</span><b className="text-emerald-300">{tokenConfirmModal.isAdmin ? 'Unlimited' : `${tokenConfirmModal.userToken} Token`}</b></div>
               <div className="flex justify-between border-t border-slate-800 pt-2"><span className="text-slate-300 font-bold">Estimasi Potongan Token</span><b className="text-rose-400 font-mono">{tokenConfirmModal.isAdmin ? '0 (Admin)' : `${tokenConfirmModal.neededTokens} Token`}</b></div>
             </div>
@@ -1535,7 +1645,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
             <span className="text-amber-300 font-mono text-xs">{progressState.percent}% Selesai</span>
             <span className="text-emerald-300">Sudah: {progressState.done} / {progressState.total}</span>
             <span className="text-sky-300">Belum: {Math.max(0, progressState.total - progressState.done)}</span>
-            <span className="text-amber-200">Ganda (Digabung): {progressState.duplicateMoved}</span>
+            <span className="text-amber-200">Duplikat Diabaikan: {progressState.duplicateMoved}</span>
             {progressState.failed > 0 && <span className="text-rose-400">Gagal: {progressState.failed}</span>}
           </div>
         </div>
@@ -1622,7 +1732,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
           </div>
         </div>
 
-        {/* REKAP GOOGLE DRIVE + FILTER TAHUN DINAMIS (DEFAULT TAHUN BERJALAN) */}
+        {/* REKAP GOOGLE DRIVE + DROPDOWN TAHUN YANG TERBACA + TOMBOL HAPUS DUPLIKAT */}
         <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-900/90 via-slate-900/70 to-sky-950/40 border border-sky-400/25 shadow-inner space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="text-xs font-black text-sky-300 flex items-center gap-2 flex-wrap">
@@ -1634,6 +1744,11 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
               <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-mono">
                 Total: {driveContents.totalFiles} File
               </span>
+              {driveDuplicateAnalysis.duplicateCount > 0 && (
+                <span className="px-2.5 py-0.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-400/40 font-mono">
+                  Duplikat: {driveDuplicateAnalysis.duplicateCount}
+                </span>
+              )}
               {normalizedDriveLink && (
                 <a href={driveContents.scannedFolderUrl || normalizedDriveLink} target="_blank" rel="noreferrer" className="px-2.5 py-0.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/40 hover:underline">
                   Buka Link Folder →
@@ -1641,42 +1756,41 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {yearOptions.map((yr) => {
-                const isSelected = yr === activeYear;
-                return (
-                  <button
-                    key={yr}
-                    type="button"
-                    onClick={() => handleSelectYear(yr)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black font-mono border transition-all ${
-                      isSelected
-                        ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 border-amber-200 shadow-[0_4px_14px_rgba(251,191,36,0.35)]'
-                        : 'bg-slate-950/80 hover:bg-slate-800 text-slate-300 border-slate-700'
-                    }`}
-                  >
-                    {yr}
-                  </button>
-                );
-              })}
-              <div className="flex items-center rounded-xl bg-slate-950/90 border border-sky-500/30 overflow-hidden">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={customYearInput}
-                  onChange={(e) => setCustomYearInput(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Tahun"
-                  className="w-16 px-2 py-1.5 text-[11px] font-mono text-amber-200 bg-transparent focus:outline-none text-center"
-                />
-                <button
-                  type="button"
-                  onClick={() => { if (customYearInput.length === 4) handleSelectYear(customYearInput); }}
-                  className="px-2.5 py-1.5 bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 text-[10px] font-black border-l border-sky-500/30"
-                >
-                  Scan
-                </button>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={activeYear}
+                onChange={(e) => handleSelectYear(e.target.value)}
+                disabled={availableYears.length === 0 || isScanningDrive}
+                className="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-amber-400/50 text-amber-300 text-xs font-black font-mono focus:outline-none"
+                title="Hanya menampilkan tahun yang sudah ada foldernya di Google Drive"
+              >
+                {availableYears.length > 0 ? (
+                  availableYears.map((yr) => (
+                    <option key={yr} value={yr} className="bg-slate-950 text-amber-300">
+                      Tahun {yr}
+                    </option>
+                  ))
+                ) : (
+                  <option value={activeYear} className="bg-slate-950 text-slate-400">
+                    {isScanningDrive ? 'Memindai...' : `Belum ada folder (${activeYear})`}
+                  </option>
+                )}
+              </select>
+
+              <button
+                type="button"
+                onClick={handleDeleteDuplicatesInDrive}
+                disabled={isDedupingDrive || driveDuplicateAnalysis.duplicateCount === 0}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition-all ${
+                  driveDuplicateAnalysis.duplicateCount > 0
+                    ? 'bg-rose-600/90 hover:bg-rose-500 text-white border-rose-300/60 shadow-[0_4px_14px_rgba(225,29,72,0.35)]'
+                    : 'bg-slate-900/70 text-slate-500 border-slate-700 cursor-not-allowed'
+                }`}
+              >
+                <i className={`fa-solid ${isDedupingDrive ? 'fa-spinner fa-spin' : 'fa-clone'} mr-1`} />
+                {isDedupingDrive ? 'Membersihkan...' : `Hapus Duplikat (${driveDuplicateAnalysis.duplicateCount})`}
+              </button>
+
               <button
                 type="button" onClick={() => handleScanDriveContents(false, folderId, activeYear)} disabled={isScanningDrive}
                 className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 text-[11px] font-bold"
@@ -1757,7 +1871,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                 <input type="file" webkitdirectory="true" directory="true" multiple onChange={handleFolderSelect} className="hidden" />
                 <i className="fa-solid fa-folder-open text-3xl text-amber-400 mb-2 drop-shadow" />
                 <span className="text-sm font-bold text-white">Upload Folder Langsung</span>
-                <span className="text-[10px] text-slate-400 mt-1 text-center">Masuk ke RHK 1–9 TAHUN {activeYear} sesuai nama / folder asal</span>
+                <span className="text-[10px] text-slate-400 mt-1 text-center">Masuk ke RHK 1–9 TAHUN {activeYear} (Anti-Duplikat nama & ukuran)</span>
               </label>
 
               <label className="flex flex-col items-center justify-center border-2 border-dashed border-emerald-400/45 rounded-2xl p-6 bg-gradient-to-b from-slate-900/80 to-slate-950/90 hover:border-emerald-300 cursor-pointer transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
@@ -1772,7 +1886,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
               <div className="space-y-4">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="p-3.5 rounded-2xl bg-slate-900/85 border border-sky-500/25">
-                    <div className="text-[10px] text-slate-400 font-bold">Total File Discan</div>
+                    <div className="text-[10px] text-slate-400 font-bold">Total File Siap</div>
                     <div className="text-xl font-black text-white">{scanStats.total} File</div>
                     <div className="text-[9px] text-slate-500">{scanStats.totalMB} MB</div>
                   </div>
@@ -1781,7 +1895,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                     <div className="text-xl font-black text-emerald-400">{scanStats.newCount} File</div>
                   </div>
                   <div className="p-3.5 rounded-2xl bg-amber-950/45 border border-amber-500/35">
-                    <div className="text-[10px] text-amber-300 font-bold">Ganda (Digabung)</div>
+                    <div className="text-[10px] text-amber-300 font-bold">Duplikat Diabaikan</div>
                     <div className="text-xl font-black text-amber-400">{scanStats.dupeCount} File</div>
                   </div>
                   <div className="p-3.5 rounded-2xl bg-rose-950/45 border border-rose-500/35">
@@ -1808,8 +1922,8 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                         >
                           Ganti Nama
                         </button>
-                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${f.isDuplicate ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'}`}>
-                          {f.isDuplicate ? 'GANDA (GABUNG)' : f.rhkBucket}
+                        <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          {f.rhkBucket}
                         </span>
                       </div>
                     </div>
@@ -1822,7 +1936,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                   className="w-full btn-3d-blue py-4 rounded-xl font-black text-slate-950 uppercase tracking-wider text-sm shadow-xl disabled:opacity-50"
                 >
                   <i className="fa-brands fa-google-drive mr-2" />
-                  {progressState.active ? `Mengunggah (${progressState.percent}%)...` : `Upload Semua ${scanStats.total} File (${scanStats.estimatedTokens} Token • TAHUN ${activeYear})`}
+                  {progressState.active ? `Mengunggah (${progressState.percent}%)...` : `Upload Semua ${scanStats.newCount} File Baru (${scanStats.estimatedTokens} Token • TAHUN ${activeYear})`}
                 </button>
               </div>
             )}
@@ -1872,19 +1986,25 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800 bg-slate-900/40">
-                  {filteredCrudFiles.length > 0 ? filteredCrudFiles.map((f) => (
-                    <tr key={f.id} className="hover:bg-sky-500/10">
-                      <td className="p-3 font-bold text-white max-w-[260px] truncate">{f.name}</td>
-                      <td className="p-3"><span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">{f.rhkBucket} TAHUN {activeYear}</span></td>
-                      <td className="p-3 text-[10px] text-slate-400">{f.folderName}</td>
-                      <td className="p-3 text-right font-mono text-[10px] text-slate-300">{(f.size / 1024).toFixed(1)} KB</td>
-                      <td className="p-3 text-right whitespace-nowrap space-x-1.5">
-                        <a href={f.url} target="_blank" rel="noreferrer" className="px-2 py-1 rounded-lg bg-slate-800 text-sky-300 text-[10px] font-bold">Lihat</a>
-                        <button type="button" onClick={() => setEditingFile({ id: f.id, name: f.name, newName: f.name, targetFolderId: f.folderId })} className="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">Ganti Nama/Pindah</button>
-                        <button type="button" onClick={() => handleDeleteDriveFile(f)} className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">Hapus</button>
-                      </td>
-                    </tr>
-                  )) : <tr><td colSpan="5" className="p-8 text-center text-slate-500">Belum ada file terbaca untuk tahun {activeYear}.</td></tr>}
+                  {filteredCrudFiles.length > 0 ? filteredCrudFiles.map((f) => {
+                    const isDup = driveDuplicateAnalysis.duplicateIdSet.has(f.id);
+                    return (
+                      <tr key={f.id} className={`hover:bg-sky-500/10 ${isDup ? 'bg-rose-950/25' : ''}`}>
+                        <td className="p-3 font-bold text-white max-w-[260px] truncate">
+                          {f.name}
+                          {isDup && <span className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-300 text-[9px] font-black">DUPLIKAT</span>}
+                        </td>
+                        <td className="p-3"><span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">{f.rhkBucket} TAHUN {activeYear}</span></td>
+                        <td className="p-3 text-[10px] text-slate-400">{f.folderName}</td>
+                        <td className="p-3 text-right font-mono text-[10px] text-slate-300">{(f.size / 1024).toFixed(1)} KB</td>
+                        <td className="p-3 text-right whitespace-nowrap space-x-1.5">
+                          <a href={f.url} target="_blank" rel="noreferrer" className="px-2 py-1 rounded-lg bg-slate-800 text-sky-300 text-[10px] font-bold">Lihat</a>
+                          <button type="button" onClick={() => setEditingFile({ id: f.id, name: f.name, newName: f.name, targetFolderId: f.folderId })} className="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">Ganti Nama/Pindah</button>
+                          <button type="button" onClick={() => handleDeleteDriveFile(f)} className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">Hapus</button>
+                        </td>
+                      </tr>
+                    );
+                  }) : <tr><td colSpan="5" className="p-8 text-center text-slate-500">Belum ada file terbaca untuk tahun {activeYear}.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -1939,7 +2059,7 @@ export default function SkpDriveUploaderView({ userProfile, ownerIdentity, setIs
             )}
 
             <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/30 max-h-72 overflow-y-auto custom-scrollbar space-y-2">
-              <div className="text-xs font-black text-amber-300 mb-2">Riwayat File Ganda (Digabung di Folder Tunggal) ({duplicateLogs.length})</div>
+              <div className="text-xs font-black text-amber-300 mb-2">Riwayat File Duplikat Diabaikan ({duplicateLogs.length})</div>
               {duplicateLogs.length > 0 ? duplicateLogs.map((d) => (
                 <div key={d.id} className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0">
