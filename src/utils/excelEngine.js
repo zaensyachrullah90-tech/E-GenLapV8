@@ -12,9 +12,6 @@ export const BORDER_ALL_THIN = {
   right: { style: 'thin', color: { rgb: '000000' } }
 };
 
-/**
- * 1. FUNGSI EXPORT STANDARD (Wajib dipertahankan untuk absenOcrView.jsx)
- */
 export const exportJsonToExcel = (data = [], fileName = 'Export_Data', sheetName = 'Sheet1') => {
   try {
     if (!data || !data.length) {
@@ -66,9 +63,8 @@ export function getEffectiveWorkdayBlocks(bulanTahun = '') {
   const firstOfMonth = new Date(year, monthIndex, 1);
   const lastOfMonth = new Date(year, monthIndex + 1, 0);
 
-  // Cari hari Senin pada minggu pertama yang memuat tanggal 1 (jika tgl 1 Sabtu/Minggu, geser ke Senin berikutnya)
   const start = new Date(firstOfMonth);
-  const firstDow = start.getDay(); // 0=Minggu, 1=Senin, ..., 6=Sabtu
+  const firstDow = start.getDay();
   if (firstDow === 6) {
     start.setDate(start.getDate() + 2);
   } else if (firstDow === 0) {
@@ -77,7 +73,6 @@ export function getEffectiveWorkdayBlocks(bulanTahun = '') {
     start.setDate(start.getDate() - (firstDow - 1));
   }
 
-  // Cari hari Jumat pada minggu terakhir yang memuat hari kerja terakhir bulan berjalan
   const end = new Date(lastOfMonth);
   const lastDow = end.getDay();
   if (lastDow === 6) {
@@ -105,11 +100,20 @@ export function getEffectiveWorkdayBlocks(bulanTahun = '') {
       cursor.setDate(cursor.getDate() + 1);
     }
     blocks.push(week);
-    // Lewati Sabtu & Minggu
     cursor.setDate(cursor.getDate() + 2);
   }
 
   return blocks;
+}
+
+export function groupBlocksIntoPages(blocks = [], recordCount = 1) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+  const weeksPerPage = recordCount <= 1 ? 3 : 2;
+  const pages = [];
+  for (let i = 0; i < blocks.length; i += weeksPerPage) {
+    pages.push(blocks.slice(i, i + weeksPerPage));
+  }
+  return pages;
 }
 
 export function parseAttendanceWorkbook(workbook, options = {}) {
@@ -409,9 +413,6 @@ export function buildKemensosExcelWorkbook({
   return wb;
 }
 
-/**
- * 2. FUNGSI EXPORT TEMPLATE KEMENSOS (Kompatibilitas lama)
- */
 export const generateKemensosExcel = (records = [], meta = {}, filename = 'Absen_Kemensos.xlsx') => {
   try {
     const blocks = getEffectiveWorkdayBlocks(meta.bulanTahun);

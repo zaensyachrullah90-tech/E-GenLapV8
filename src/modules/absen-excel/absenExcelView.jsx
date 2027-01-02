@@ -8,6 +8,7 @@ import {
   extractNameFromFilename,
   parseAttendanceWorkbook,
   getEffectiveWorkdayBlocks,
+  groupBlocksIntoPages,
   buildKemensosExcelWorkbook
 } from '../../utils/excelEngine';
 
@@ -258,7 +259,7 @@ export default function AbsenExcelView({
         notify(
           'warning',
           'Tambahan Token Paraf/TTD',
-          `Upload gambar paraf/TTD untuk User dikenakan tambahan +${signatureTokenCost} Token saat export PDF.`
+          `Upload gambar paraf/TTD untuk User dikenakan tambahan +${signatureTokenCost} Token saat export.`
         );
       }
     };
@@ -266,11 +267,6 @@ export default function AbsenExcelView({
   };
 
   const getEffectiveBlocks = () => getEffectiveWorkdayBlocks(meta.bulanTahun);
-
-  const hasParafText = (rec, day) => {
-    const att = rec.attendance?.[day];
-    return Boolean(att && (att.masuk || att.pulang));
-  };
 
   const getTotalTokenCost = () => {
     if (isAdmin) return 0;
@@ -283,66 +279,66 @@ export default function AbsenExcelView({
   };
 
   const recordTransactionAndDeduct = async (jenisEksport, fileName, totalCost) => {
+    if (!activeUid) return;
+    const historyKey = push(ref(db, 'riwayat_excel')).key;
+    const extraNote = !isAdmin && hasAnySignatureUploaded ? ` + Paraf/TTD (+${signatureTokenCost})` : '';
+
+    if (!isAdmin) {
+      const snap = await get(ref(db, `users/${activeUid}`));
+      let freshToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
+      if (snap.exists()) {
+        const userData = snap.val();
+        freshToken =
+          parseInt(userData.token !== undefined ? userData.token : userData.tokens || 0, 10) || 0;
+      }
+
+      if (freshToken < totalCost) {
+        throw new Error(`Token tidak cukup (${freshToken}/${totalCost}).`);
+      }
+
+      const newTokenBalance = Math.max(0, freshToken - totalCost);
+
+      await update(ref(db, `users/${activeUid}`), {
+        token: newTokenBalance,
+        tokens: newTokenBalance
+      });
+
+      await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
+        tanggal: serverTimestamp(),
+        jumlahFile: parsedRecords.length || 1,
+        tokenTerpotong: totalCost,
+        tipe: `Converter Absen (${jenisEksport})${extraNote}`,
+        sisaToken: newTokenBalance,
+        namaFile: fileName,
+        bulan: meta.bulanTahun,
+        status: 'Sukses'
+      });
+    } else {
+      await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
+        tanggal: serverTimestamp(),
+        jumlahFile: parsedRecords.length || 1,
+        tokenTerpotong: 0,
+        tipe: `Converter Absen (${jenisEksport})`,
+        sisaToken: parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0,
+        namaFile: fileName,
+        bulan: meta.bulanTahun,
+        status: 'Sukses (Admin)'
+      });
+    }
+
     try {
-      if (!activeUid) return;
-      const historyKey = push(ref(db, 'riwayat_excel')).key;
-      const extraNote = !isAdmin && hasAnySignatureUploaded ? ` + Paraf/TTD (+${signatureTokenCost})` : '';
-
-      if (!isAdmin) {
-        const snap = await get(ref(db, `users/${activeUid}`));
-        let freshToken = parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0;
-        if (snap.exists()) {
-          const userData = snap.val();
-          freshToken =
-            parseInt(userData.token !== undefined ? userData.token : userData.tokens || 0, 10) || 0;
-        }
-
-        const newTokenBalance = Math.max(0, freshToken - totalCost);
-
-        await update(ref(db, `users/${activeUid}`), {
-          token: newTokenBalance,
-          tokens: newTokenBalance
-        });
-
-        await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
-          tanggal: serverTimestamp(),
-          jumlahFile: parsedRecords.length || 1,
-          tokenTerpotong: totalCost,
-          tipe: `Converter Absen (${jenisEksport})${extraNote}`,
-          sisaToken: newTokenBalance,
-          namaFile: fileName,
-          bulan: meta.bulanTahun,
-          status: 'Sukses'
-        });
-      } else {
-        await update(ref(db, `riwayat_excel/${activeUid}/${historyKey}`), {
-          tanggal: serverTimestamp(),
-          jumlahFile: parsedRecords.length || 1,
-          tokenTerpotong: 0,
-          tipe: `Converter Absen (${jenisEksport})`,
-          sisaToken: parseInt(userProfile?.token ?? userProfile?.tokens ?? 0, 10) || 0,
-          namaFile: fileName,
-          bulan: meta.bulanTahun,
-          status: 'Sukses (Admin)'
-        });
-      }
-
-      try {
-        await push(ref(db, 'usage_logs'), {
-          userUid: activeUid,
-          nama: userProfile?.nama || 'User',
-          email: userProfile?.email || '',
-          menu: 'Converter Absen (PDF/Excel)',
-          keterangan: `Export ${jenisEksport} (${parsedRecords.length} pegawai) - ${meta.bulanTahun}${extraNote}`,
-          cost: isAdmin ? 0 : totalCost,
-          status: 'BERHASIL',
-          timestamp: Date.now()
-        });
-      } catch (logErr) {
-        console.warn('[usage_logs skipped]', logErr?.message || logErr);
-      }
-    } catch (err) {
-      console.error('Error memotong token database:', err);
+      await push(ref(db, 'usage_logs'), {
+        userUid: activeUid,
+        nama: userProfile?.nama || 'User',
+        email: userProfile?.email || '',
+        menu: 'Converter Absen (PDF/Excel)',
+        keterangan: `Export ${jenisEksport} (${parsedRecords.length} pegawai) - ${meta.bulanTahun}${extraNote}`,
+        cost: isAdmin ? 0 : totalCost,
+        status: 'BERHASIL',
+        timestamp: Date.now()
+      });
+    } catch (logErr) {
+      console.warn('[usage_logs skipped]', logErr?.message || logErr);
     }
   };
 
@@ -374,38 +370,41 @@ export default function AbsenExcelView({
       }
 
       const blocks = getEffectiveBlocks();
-      const nowWita = new Intl.DateTimeFormat('id-ID', {
-        timeZone: 'Asia/Makassar',
-        day: '2-digit',
-        month: 'long',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false
-      }).format(new Date());
+      const pages = groupBlocksIntoPages(blocks, parsedRecords.length);
+
+      const stempelImg = signatures.stempel
+        ? `<img src="${signatures.stempel}" class="img-stempel" alt="stempel" />`
+        : '';
+      const ttdImg = signatures.ttdPejabat
+        ? `<img src="${signatures.ttdPejabat}" class="img-ttd" alt="ttd" />`
+        : '<div style="height: 55px;"></div>';
 
       let htmlContent = `
         <div id="pdf-container" style="font-family: Arial, Helvetica, sans-serif; color: #000; background-color: #fff; width: 100%; box-sizing: border-box; padding: 0;">
           <style>
             * { box-sizing: border-box; }
-            .meta-gen {
-              font-size: 7.5pt;
-              color: #334155;
-              margin: 0 0 4px 0;
-              text-align: right;
+            .pdf-page {
+              width: 100%;
+              page-break-after: always;
+              break-after: page;
+            }
+            .pdf-page:last-child {
+              page-break-after: auto;
+              break-after: auto;
             }
             .block-container {
               width: 100%;
-              margin-bottom: 14px;
+              margin-bottom: 12px;
               page-break-inside: avoid;
               break-inside: avoid;
             }
             .header-container {
               text-align: center;
-              margin-bottom: 6px;
+              margin-bottom: 5px;
               font-weight: bold;
               line-height: 1.25;
-              font-size: 11pt;
+              font-size: 10.5pt;
+              white-space: nowrap;
             }
             table.absen-table {
               width: 100%;
@@ -426,19 +425,9 @@ export default function AbsenExcelView({
               background-color: #f3f4f6;
               font-weight: bold;
             }
-            .th-main {
-              font-size: 8pt;
-              white-space: nowrap;
-            }
-            .th-tgl {
-              font-size: 7.5pt;
-              white-space: nowrap;
-            }
-            .th-sub {
-              font-size: 7pt;
-              white-space: nowrap;
-              padding: 3px 1px !important;
-            }
+            .th-main { font-size: 8pt; white-space: nowrap; }
+            .th-tgl { font-size: 7.5pt; white-space: nowrap; }
+            .th-sub { font-size: 7pt; white-space: nowrap; padding: 3px 1px !important; }
             .col-no   { width: 3%; }
             .col-nama { width: 17%; }
             .col-nip  { width: 12.5%; }
@@ -448,25 +437,29 @@ export default function AbsenExcelView({
               color: #ffffff !important;
               font-weight: bold;
             }
+            .bg-arsir {
+              background: repeating-linear-gradient(
+                -45deg,
+                #dc2626,
+                #dc2626 4px,
+                #991b1b 4px,
+                #991b1b 8px
+              ) !important;
+              color: #ffffff !important;
+            }
             .text-left {
               text-align: left !important;
               padding-left: 5px !important;
               word-break: break-word;
             }
             .text-bold { font-weight: bold; }
-            .cell-nip {
-              font-size: 7pt;
-              white-space: nowrap;
-            }
-            .cell-jam {
-              font-size: 7.5pt;
-              white-space: nowrap;
-            }
+            .cell-nip { font-size: 7pt; white-space: nowrap; }
+            .cell-jam { font-size: 7.5pt; white-space: nowrap; }
             .ttd-container {
               width: 100%;
               display: flex;
               justify-content: flex-end;
-              margin-top: 14px;
+              margin-top: 12px;
               page-break-inside: avoid;
               break-inside: avoid;
             }
@@ -482,115 +475,118 @@ export default function AbsenExcelView({
             .img-ttd { max-width: 140px; max-height: 60px; position: relative; z-index: 2; margin: 2px auto; object-fit: contain; }
             .img-stempel { position: absolute; max-width: 95px; max-height: 95px; left: -10px; top: -8px; opacity: 0.85; z-index: 1; object-fit: contain; }
           </style>
-          <div class="meta-gen">Dibuat otomatis: ${nowWita} WITA</div>
       `;
 
-      blocks.forEach((blockDays) => {
-        const emptyDaysCount = 5 - blockDays.length;
+      pages.forEach((pageBlocks, pageIdx) => {
+        htmlContent += `<div class="pdf-page">`;
 
-        htmlContent += `
-          <div class="block-container">
-            <div class="header-container">
-              <div>ABSENSI PPPK - PROGRAM KELUARGA HARAPAN - KEMENTERIAN SOSIAL</div>
-              <div>PROVINSI ${(meta.provinsi || '').toUpperCase()}, KABUPATEN ${(meta.kabupaten || '').toUpperCase()}, KECAMATAN ${(meta.kecamatan || '').toUpperCase()}</div>
-              <div>BULAN ${(meta.bulanTahun || '').toUpperCase()}</div>
-            </div>
-            <table class="absen-table">
-              <colgroup>
-                <col class="col-no" />
-                <col class="col-nama" />
-                <col class="col-nip" />
-                <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
-                <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
-                <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
-                <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
-                <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th rowspan="2" class="th-main">NO</th>
-                  <th rowspan="2" class="th-main">NAMA</th>
-                  <th rowspan="2" class="th-main">NIP</th>
-        `;
-
-        blockDays.forEach((day) => {
-          htmlContent += `<th colspan="3" class="th-tgl">Tanggal : ${day} ${meta.bulanTahun}</th>`;
-        });
-        for (let i = 0; i < emptyDaysCount; i++) {
-          htmlContent += `<th colspan="3" style="border: none !important; background: transparent !important;"></th>`;
-        }
-        htmlContent += `</tr><tr>`;
-        blockDays.forEach(() => {
-          htmlContent += `<th class="th-sub">Masuk</th><th class="th-sub">Pulang</th><th class="th-sub">Paraf</th>`;
-        });
-        for (let i = 0; i < emptyDaysCount; i++) {
-          htmlContent += `<th style="border: none !important; background: transparent !important;"></th><th style="border: none !important; background: transparent !important;"></th><th style="border: none !important; background: transparent !important;"></th>`;
-        }
-        htmlContent += `</tr></thead><tbody>`;
-
-        parsedRecords.forEach((rec, idx) => {
-          const parafKey = rec._groupKey || rec.nip;
-          const parafImg = signatures.parafPegawai?.[parafKey] || signatures.parafPegawai?.[rec.nip];
-
+        pageBlocks.forEach((blockDays) => {
           htmlContent += `
-            <tr>
-              <td>${idx + 1}</td>
-              <td class="text-left text-bold">${rec.nama || '-'}</td>
-              <td class="text-bold cell-nip">${rec.nip || '-'}</td>
+            <div class="block-container">
+              <div class="header-container">
+                <div>ABSENSI PPPK - PROGRAM KELUARGA HARAPAN - KEMENTERIAN SOSIAL</div>
+                <div>PROVINSI ${(meta.provinsi || '').toUpperCase()}, KABUPATEN ${(meta.kabupaten || '').toUpperCase()}, KECAMATAN ${(meta.kecamatan || '').toUpperCase()}</div>
+                <div>BULAN ${(meta.bulanTahun || '').toUpperCase()}</div>
+              </div>
+              <table class="absen-table">
+                <colgroup>
+                  <col class="col-no" />
+                  <col class="col-nama" />
+                  <col class="col-nip" />
+                  <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
+                  <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
+                  <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
+                  <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
+                  <col class="col-jam" /><col class="col-jam" /><col class="col-jam" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th rowspan="2" class="th-main">NO</th>
+                    <th rowspan="2" class="th-main">NAMA</th>
+                    <th rowspan="2" class="th-main">NIP</th>
           `;
 
-          blockDays.forEach((day) => {
-            const att = rec.attendance?.[day];
-            const isMissing = !att || (!att.masuk && !att.pulang);
-            const bgClass = isMissing ? 'bg-red' : '';
-
-            let parafHtml = '';
-            if (!isMissing) {
-              if (parafImg) {
-                parafHtml = `<img src="${parafImg}" class="img-paraf" alt="paraf" />`;
-              } else if (hasParafText(rec, day)) {
-                parafHtml = '';
-              }
-            }
-
+          blockDays.forEach((dayInfo) => {
+            const outsideHeaderStyle = dayInfo.isOutsideMonth
+              ? 'background-color: #dc2626 !important; color: #ffffff !important;'
+              : '';
+            htmlContent += `<th colspan="3" class="th-tgl" style="${outsideHeaderStyle}">Tanggal : ${dayInfo.label}</th>`;
+          });
+          htmlContent += `</tr><tr>`;
+          blockDays.forEach((dayInfo) => {
+            const outsideSubStyle = dayInfo.isOutsideMonth
+              ? 'background-color: #dc2626 !important; color: #ffffff !important;'
+              : '';
             htmlContent += `
-              <td class="cell-jam ${bgClass}">${att?.masuk || '-'}</td>
-              <td class="cell-jam ${bgClass}">${att?.pulang || '-'}</td>
-              <td class="${bgClass}">${parafHtml}</td>
+              <th class="th-sub" style="${outsideSubStyle}">Masuk</th>
+              <th class="th-sub" style="${outsideSubStyle}">Pulang</th>
+              <th class="th-sub" style="${outsideSubStyle}">Paraf</th>
             `;
           });
+          htmlContent += `</tr></thead><tbody>`;
 
-          for (let i = 0; i < emptyDaysCount; i++) {
-            htmlContent += `<td style="border: none !important; background: transparent !important;"></td><td style="border: none !important; background: transparent !important;"></td><td style="border: none !important; background: transparent !important;"></td>`;
-          }
+          parsedRecords.forEach((rec, idx) => {
+            const parafKey = rec._groupKey || rec.nip;
+            const parafImg = signatures.parafPegawai?.[parafKey] || signatures.parafPegawai?.[rec.nip];
 
-          htmlContent += `</tr>`;
+            htmlContent += `
+              <tr>
+                <td>${idx + 1}</td>
+                <td class="text-left text-bold">${rec.nama || '-'}</td>
+                <td class="text-bold cell-nip">${rec.nip || '-'}</td>
+            `;
+
+            blockDays.forEach((dayInfo) => {
+              if (dayInfo.isOutsideMonth) {
+                htmlContent += `
+                  <td class="cell-jam bg-arsir"></td>
+                  <td class="cell-jam bg-arsir"></td>
+                  <td class="bg-arsir"></td>
+                `;
+                return;
+              }
+
+              const att = rec.attendance?.[dayInfo.day];
+              const isMissing = !att || (!att.masuk && !att.pulang);
+              const bgClass = isMissing ? 'bg-red' : '';
+              const parafHtml = !isMissing && parafImg
+                ? `<img src="${parafImg}" class="img-paraf" alt="paraf" />`
+                : '';
+
+              htmlContent += `
+                <td class="cell-jam ${bgClass}">${att?.masuk || '-'}</td>
+                <td class="cell-jam ${bgClass}">${att?.pulang || '-'}</td>
+                <td class="${bgClass}">${parafHtml}</td>
+              `;
+            });
+
+            htmlContent += `</tr>`;
+          });
+
+          htmlContent += `</tbody></table></div>`;
         });
 
-        htmlContent += `</tbody></table></div>`;
+        if (pageIdx === pages.length - 1) {
+          htmlContent += `
+            <div class="ttd-container">
+              <div class="ttd-box">
+                <div>Mengetahui,</div>
+                <div>${meta.pejabatJabatan}</div>
+                <div style="position: relative; display: flex; justify-content: center; align-items: center; min-height: 70px;">
+                  ${stempelImg}
+                  ${ttdImg}
+                </div>
+                <div style="text-decoration: underline;">${meta.pejabatNama}</div>
+                <div>NIP. ${meta.pejabatNip}</div>
+              </div>
+            </div>
+          `;
+        }
+
+        htmlContent += `</div>`;
       });
 
-      const stempelImg = signatures.stempel
-        ? `<img src="${signatures.stempel}" class="img-stempel" alt="stempel" />`
-        : '';
-      const ttdImg = signatures.ttdPejabat
-        ? `<img src="${signatures.ttdPejabat}" class="img-ttd" alt="ttd" />`
-        : '<div style="height: 55px;"></div>';
-
-      htmlContent += `
-        <div class="ttd-container">
-          <div class="ttd-box">
-            <div>Mengetahui,</div>
-            <div>${meta.pejabatJabatan}</div>
-            <div style="position: relative; display: flex; justify-content: center; align-items: center; min-height: 70px;">
-              ${stempelImg}
-              ${ttdImg}
-            </div>
-            <div style="text-decoration: underline;">${meta.pejabatNama}</div>
-            <div>NIP. ${meta.pejabatNip}</div>
-          </div>
-        </div>
-      </div>`;
+      htmlContent += `</div>`;
 
       setProgressLoading(true, 'MERENDER DOKUMEN F4...', 70, 'Menyiapkan file unduhan PDF...', 2, 3);
 
@@ -704,9 +700,9 @@ export default function AbsenExcelView({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
           <div className="space-y-3 p-4 rounded-2xl bg-slate-950/60 border border-white/10">
             <div className="flex items-center justify-between gap-2">
-              <label className="block text-xs font-bold text-slate-200">
+              <div className="text-xs font-bold text-slate-200">
                 Upload Excel Mentah (Multi-File Digabung 1 PDF)
-              </label>
+              </div>
               <button
                 type="button"
                 onClick={() => setReplaceBatchMode((v) => !v)}
@@ -725,9 +721,9 @@ export default function AbsenExcelView({
 
             {uploadedFileNames.length > 0 && (
               <div className="p-3 bg-sky-950/50 rounded-xl border border-sky-400/25">
-                <span className="text-[10px] text-sky-300 font-bold block mb-1">
+                <div className="text-[10px] text-sky-300 font-bold mb-1">
                   <i className="fa-solid fa-circle-check text-emerald-400 mr-1" /> File Siap Digabung ({uploadedFileNames.length}):
-                </span>
+                </div>
                 <ul className="list-disc pl-5 text-[10px] text-sky-100 space-y-1 max-h-28 overflow-y-auto">
                   {uploadedFileNames.map((name, i) => (
                     <li key={i} className="font-mono truncate">{name}</li>
@@ -738,12 +734,12 @@ export default function AbsenExcelView({
           </div>
 
           <div className="space-y-2.5 p-4 rounded-2xl bg-slate-950/60 border border-white/10">
-            <label className="block text-xs font-bold text-slate-200">
+            <div className="text-xs font-bold text-slate-200">
               Judul Wilayah & Periode (Mengikuti Input Form)
-            </label>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">Bulan & Tahun</span>
+                <div className="text-[10px] text-slate-400 mb-1">Bulan & Tahun</div>
                 <input
                   type="text"
                   value={meta.bulanTahun}
@@ -752,7 +748,7 @@ export default function AbsenExcelView({
                 />
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">Provinsi</span>
+                <div className="text-[10px] text-slate-400 mb-1">Provinsi</div>
                 <input
                   type="text"
                   value={meta.provinsi}
@@ -761,7 +757,7 @@ export default function AbsenExcelView({
                 />
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">Kabupaten</span>
+                <div className="text-[10px] text-slate-400 mb-1">Kabupaten</div>
                 <input
                   type="text"
                   value={meta.kabupaten}
@@ -770,7 +766,7 @@ export default function AbsenExcelView({
                 />
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">Kecamatan</span>
+                <div className="text-[10px] text-slate-400 mb-1">Kecamatan</div>
                 <input
                   type="text"
                   value={meta.kecamatan}
@@ -782,10 +778,10 @@ export default function AbsenExcelView({
           </div>
 
           <div className="space-y-3 md:col-span-2 p-4 rounded-2xl bg-slate-950/60 border border-white/10">
-            <label className="block text-xs font-bold text-slate-200">Pejabat Penandatangan</label>
+            <div className="text-xs font-bold text-slate-200">Pejabat Penandatangan</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">Jabatan</span>
+                <div className="text-[10px] text-slate-400 mb-1">Jabatan</div>
                 <input
                   type="text"
                   value={meta.pejabatJabatan}
@@ -794,7 +790,7 @@ export default function AbsenExcelView({
                 />
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">Nama Pejabat</span>
+                <div className="text-[10px] text-slate-400 mb-1">Nama Pejabat</div>
                 <input
                   type="text"
                   value={meta.pejabatNama}
@@ -803,7 +799,7 @@ export default function AbsenExcelView({
                 />
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 mb-1 block">NIP Pejabat</span>
+                <div className="text-[10px] text-slate-400 mb-1">NIP Pejabat</div>
                 <input
                   type="text"
                   value={meta.pejabatNip}
@@ -829,9 +825,9 @@ export default function AbsenExcelView({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[10px] text-slate-300 mb-1">
+                  <div className="text-[10px] text-slate-300 mb-1">
                     Upload Tanda Tangan Pejabat (PNG Transparan)
-                  </label>
+                  </div>
                   <input
                     type="file"
                     accept="image/png, image/jpeg"
@@ -840,9 +836,9 @@ export default function AbsenExcelView({
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-slate-300 mb-1">
+                  <div className="text-[10px] text-slate-300 mb-1">
                     Upload Stempel Instansi (PNG Transparan)
-                  </label>
+                  </div>
                   <input
                     type="file"
                     accept="image/png, image/jpeg"
@@ -858,36 +854,46 @@ export default function AbsenExcelView({
         {parsedRecords.length > 0 && (
           <div className="p-4 rounded-2xl bg-slate-950/65 border border-sky-400/25 mb-6 space-y-3">
             <h4 className="text-sm font-bold text-sky-300 flex items-center justify-between">
-              <span>Lengkapi Nama & NIP Pegawai (Digabung 1 PDF)</span>
+              <span>Review & Edit Nama, NIP, serta Paraf Pegawai</span>
               <span className="text-[10px] bg-sky-500/20 text-sky-200 px-2.5 py-1 rounded-md border border-sky-400/30">
                 {parsedRecords.length} Pegawai Terdeteksi
               </span>
             </h4>
             {parsedRecords.map((rec, idx) => {
               const parafKey = rec._groupKey || rec.nip;
+              const filledDays = Object.values(rec.attendance || {}).filter(
+                (att) => att && (att.masuk || att.pulang)
+              ).length;
               return (
-                <div key={parafKey} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-                  <div className="md:col-span-1 text-center text-xs font-black text-sky-300">
+                <div key={parafKey} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-slate-900/60 border border-white/10">
+                  <div className="md:col-span-1 text-center text-xs font-black text-sky-300 pb-2">
                     #{idx + 1}
+                    <div className="text-[9px] text-emerald-300 font-mono">{filledDays} hr</div>
                   </div>
-                  <input
-                    type="text"
-                    value={rec.nip}
-                    onChange={(e) => handleUpdateNip(idx, e.target.value)}
-                    placeholder="NIP / -"
-                    className="md:col-span-3 p-2 bg-slate-900 rounded-xl text-xs font-mono text-slate-200 border border-white/10"
-                  />
-                  <input
-                    type="text"
-                    value={rec.nama}
-                    onChange={(e) => handleUpdateName(idx, e.target.value)}
-                    placeholder="Ketik Nama Pegawai..."
-                    className="md:col-span-5 p-2 text-xs rounded-xl glossy-input font-bold bg-slate-900 border border-sky-500/30"
-                  />
                   <div className="md:col-span-3">
-                    <label className="block text-[9px] text-slate-400 mb-0.5">
+                    <div className="text-[9px] text-slate-400 mb-0.5">NIP (Dari Excel)</div>
+                    <input
+                      type="text"
+                      value={rec.nip}
+                      onChange={(e) => handleUpdateNip(idx, e.target.value)}
+                      placeholder="NIP / -"
+                      className="w-full p-2 bg-slate-900 rounded-xl text-xs font-mono text-slate-200 border border-white/10"
+                    />
+                  </div>
+                  <div className="md:col-span-5">
+                    <div className="text-[9px] text-slate-400 mb-0.5">Nama Pegawai</div>
+                    <input
+                      type="text"
+                      value={rec.nama}
+                      onChange={(e) => handleUpdateName(idx, e.target.value)}
+                      placeholder="Ketik Nama Pegawai..."
+                      className="w-full p-2 text-xs rounded-xl glossy-input font-bold bg-slate-900 border border-sky-500/30"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <div className="text-[9px] text-slate-400 mb-0.5">
                       Upload Paraf {isAdmin ? '(Admin)' : `(+${signatureTokenCost} Tkn)`}
-                    </label>
+                    </div>
                     <input
                       type="file"
                       accept="image/png, image/jpeg"
@@ -924,7 +930,6 @@ export default function AbsenExcelView({
         </div>
       </div>
 
-      {/* TABEL RIWAYAT TRANSAKSI */}
       <div className="glossy-blue-card p-6 rounded-[2rem] bg-gradient-to-b from-slate-900/85 to-slate-950/95 backdrop-blur-2xl border border-sky-400/30 shadow-2xl">
         <div className="flex justify-between items-center mb-4">
           <div>
